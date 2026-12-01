@@ -2,11 +2,7 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M54.0,22.5 A31.5,31.5 0 1,1 54.0,85.5 A31.5,31.5 0 1,1 54.0,22.5 Z" android:strokeColor="#FF000000" android:strokeWidth="3" />
-    <path android:pathData="M64.63,56.85 L56.85,64.63 L42.12,79.35 A28.0,28.0 0 0,0 70.02,76.97 Z" android:fillColor="#FF000000" android:strokeColor="#00000000" />
-    <path android:pathData="M56.85,64.63 L46.22,61.78 L26.10,56.39 A28.0,28.0 0 0,0 42.12,79.35 Z" android:fillColor="#FF000000" android:strokeColor="#00000000" />
-    <path android:pathData="M46.22,61.78 L43.37,51.15 L37.98,31.03 A28.0,28.0 0 0,0 26.10,56.39 Z" android:fillColor="#FF000000" android:strokeColor="#00000000" />
-    <path android:pathData="M43.37,51.15 L51.15,43.37 L65.88,28.65 A28.0,28.0 0 0,0 37.98,31.03 Z" android:fillColor="#FF000000" android:strokeColor="#00000000" />
-    <path android:pathData="M51.15,43.37 L61.78,46.22 L81.90,51.61 A28.0,28.0 0 0,0 65.88,28.65 Z" android:fillColor="#FF000000" android:strokeColor="#00000000" />
-    <path android:pathData="M61.78,46.22 L64.63,56.85 L70.02,76.97 A28.0,28.0 0 0,0 81.90,51.61 Z" android:fillColor="#FF000000" android:strokeColor="#00000000" />
+    <path android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="5" android:strokeLineCap="round" android:pathData="M70,40 A22,22 0 1,0 70,68" />
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M45,54 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0 Z M49.8,54 a4.2,4.2 0 1,0 8.4,0 a4.2,4.2 0 1,0 -8.4,0 Z" />
+    <path android:fillColor="#FF000000" android:pathData="M64.97,60.17 L67.75,61.32 L68.89,58.55 L66.12,57.40 ZM57.40,66.12 L58.55,68.89 L61.32,67.75 L60.17,64.97 ZM47.83,64.97 L46.68,67.75 L49.45,68.89 L50.60,66.12 ZM41.88,57.40 L39.11,58.55 L40.25,61.32 L43.03,60.17 ZM43.03,47.83 L40.25,46.68 L39.11,49.45 L41.88,50.60 ZM50.60,41.88 L49.45,39.11 L46.68,40.25 L47.83,43.03 ZM60.17,43.03 L61.32,40.25 L58.55,39.11 L57.40,41.88 ZM66.12,50.60 L68.89,49.45 L67.75,46.68 L64.97,47.83 Z" />
 </vector>
