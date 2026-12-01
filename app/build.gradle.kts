@@ -1,4 +1,4 @@
-// app/build.gradle.kts — ProLens
+// app/build.gradle.kts — Lensmax
 // Base: projeto "Empty Activity (Compose)" do Android Studio.
 // Compose 1.12 (BOM 2026.08+) exige compileSdk 37 e AGP >= 9.1.1.
 
@@ -9,11 +9,11 @@ plugins {
 }
 
 android {
-    namespace = "com.prolens.camera"
+    namespace = "com.lensmax.camera"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.prolens.camera"
+        applicationId = "com.lensmax.camera"
         minSdk = 29          // Android 10: MediaStore com RELATIVE_PATH/IS_PENDING e API térmica
         targetSdk = 36
         versionCode = 1

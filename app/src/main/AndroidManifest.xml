@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.CAMERA" />
 
     <!--
-        Armazenamento: com minSdk 29, gravar as PRÓPRIAS fotos em Pictures/ProLens via MediaStore
+        Armazenamento: com minSdk 29, gravar as PRÓPRIAS fotos em Pictures/Lensmax via MediaStore
         NÃO exige permissão. Só será preciso se, no futuro, o app ler fotos de outros apps:
         <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />                         (API 33+)
         <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
@@ -18,7 +18,7 @@
     <application
         android:name=".CameraApp"
         android:allowBackup="false"
-        android:label="ProLens"
+        android:label="Lensmax"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
         <!-- Bibliotecas do fabricante usadas pelo delegate de GPU do LiteRT (opcionais: fallback para CPU). -->

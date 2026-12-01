@@ -1,4 +1,4 @@
-package com.prolens.camera.core.camera
+package com.lensmax.camera.core.camera
 
 import android.content.Context
 import android.hardware.camera2.CameraCaptureSession
@@ -55,9 +55,9 @@ class CameraManager(context: Context) {
     private val appContext = context.applicationContext
 
     private val analysisExecutor: ExecutorService =
-        Executors.newSingleThreadExecutor { r -> Thread(r, "prolens-analysis") }
+        Executors.newSingleThreadExecutor { r -> Thread(r, "lensmax-analysis") }
     private val captureExecutor: ExecutorService =
-        Executors.newSingleThreadExecutor { r -> Thread(r, "prolens-capture") }
+        Executors.newSingleThreadExecutor { r -> Thread(r, "lensmax-capture") }
 
     private var provider: ProcessCameraProvider? = null
     private var camera: Camera? = null
@@ -356,7 +356,7 @@ class CameraManager(context: Context) {
     }
 
     private companion object {
-        const val TAG = "ProLens/Camera"
+        const val TAG = "Lensmax/Camera"
         const val TELEMETRY_INTERVAL_MS = 200L
         const val MIN_FRAME_DURATION_NS = 33_333_333L // 30 fps
     }

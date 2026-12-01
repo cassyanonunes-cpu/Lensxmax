@@ -39,21 +39,21 @@ jobs:
           ./gradlew :app:assembleDebug --stacktrace
 
       - name: Renomear APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk prolens-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk lensmax-debug.apk
 
       - name: Guardar APK como artefato
         uses: actions/upload-artifact@v4
         with:
-          name: prolens-apk
-          path: prolens-debug.apk
+          name: lensmax-apk
+          path: lensmax-debug.apk
 
       - name: Publicar na release "latest" (download direto pelo celular)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: ProLens (build mais recente)
+          name: Lensmax (build mais recente)
           prerelease: true
           make_latest: false
           body: "APK gerado automaticamente a partir do commit ${{ github.sha }}."
-          files: prolens-debug.apk
+          files: lensmax-debug.apk
           overwrite_files: true

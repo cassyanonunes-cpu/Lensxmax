@@ -1,10 +1,10 @@
-package com.prolens.camera.core.pipeline
+package com.lensmax.camera.core.pipeline
 
 import android.net.Uri
 import android.util.Log
-import com.prolens.camera.core.ai.EnhancementLevel
-import com.prolens.camera.core.ai.ImageEnhancer
-import com.prolens.camera.core.camera.CapturedFrame
+import com.lensmax.camera.core.ai.EnhancementLevel
+import com.lensmax.camera.core.ai.ImageEnhancer
+import com.lensmax.camera.core.camera.CapturedFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,7 +70,7 @@ class CapturePipeline(
     }
 
     private suspend fun process(job: Job) {
-        val baseName = "PRO_" + LocalDateTime.now().format(NAME_FORMAT)
+        val baseName = "LMX_" + LocalDateTime.now().format(NAME_FORMAT)
         try {
             val original = saver.saveJpeg(
                 job.frame.jpeg, "$baseName.jpg", job.frame.rotationDegrees, job.frame.exposure,
@@ -99,7 +99,7 @@ class CapturePipeline(
     }
 
     private companion object {
-        const val TAG = "ProLens/Pipeline"
+        const val TAG = "Lensmax/Pipeline"
         const val QUEUE_CAPACITY = 4
         val NAME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS")
     }

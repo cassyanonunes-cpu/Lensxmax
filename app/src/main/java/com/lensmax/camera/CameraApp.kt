@@ -1,8 +1,8 @@
-package com.prolens.camera
+package com.lensmax.camera
 
 import android.app.Application
-import com.prolens.camera.core.pipeline.CapturePipeline
-import com.prolens.camera.core.pipeline.MediaStoreSaver
+import com.lensmax.camera.core.pipeline.CapturePipeline
+import com.lensmax.camera.core.pipeline.MediaStoreSaver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

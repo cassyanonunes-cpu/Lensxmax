@@ -1,4 +1,4 @@
-package com.prolens.camera.core.camera
+package com.lensmax.camera.core.camera
 
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata

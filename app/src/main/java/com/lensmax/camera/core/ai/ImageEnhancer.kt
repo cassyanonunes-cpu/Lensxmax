@@ -1,6 +1,6 @@
-package com.prolens.camera.core.ai
+package com.lensmax.camera.core.ai
 
-import com.prolens.camera.core.camera.CapturedFrame
+import com.lensmax.camera.core.camera.CapturedFrame
 
 /** Intensidade da IA — o governador térmico/memória (próximo passo) vai rebaixar isso em tempo real. */
 enum class EnhancementLevel { OFF, LIGHT, FULL }

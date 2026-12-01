@@ -1,9 +1,9 @@
-# ProLens — passo 1 (sessão de câmera + visor)
+# Lensmax — passo 1 (sessão de câmera + visor)
 
 ## Estrutura
 
 ```
-app/src/main/java/com/prolens/camera/
+app/src/main/java/com/lensmax/camera/
 ├── CameraApp.kt                 Application + AppContainer (DI manual, escopo do pipeline)
 ├── MainActivity.kt
 ├── core/camera/
@@ -14,7 +14,7 @@ app/src/main/java/com/prolens/camera/
 │   └── ImageEnhancer.kt         Contrato para o LiteRT (próximo passo)
 ├── core/pipeline/
 │   ├── CapturePipeline.kt       Fila pós-captura (salva original → IA → salva aprimorada)
-│   └── MediaStoreSaver.kt       Pictures/ProLens, EXIF, saída RAW/DNG
+│   └── MediaStoreSaver.kt       Pictures/Lensmax, EXIF, saída RAW/DNG
 └── feature/viewfinder/
     ├── CameraViewModel.kt
     └── CameraScreen.kt          Visor, HUD, histograma, painel PRO, obturador
@@ -23,7 +23,7 @@ app/src/main/java/com/prolens/camera/
 ## Compilar e rodar no aparelho
 
 1. **Android Studio** (versão estável atual) → *New Project* → **Empty Activity** (Compose).
-   Package name: `com.prolens.camera`, Minimum SDK: **API 29**. O assistente já configura
+   Package name: `com.lensmax.camera`, Minimum SDK: **API 29**. O assistente já configura
    AGP, Kotlin e os plugins `android.application` / `kotlin.compose` no `libs.versions.toml`.
 2. Copie a pasta `app/src/main/` deste pacote por cima da do projeto e substitua o
    `app/build.gradle.kts` (ajuste os aliases do bloco `plugins {}` se o template tiver nomes diferentes).
@@ -36,9 +36,9 @@ app/src/main/java/com/prolens/camera/
      **Depuração USB (configurações de segurança)** — exigem conta Mi logada e chip no aparelho.
 5. Conecte o cabo, aceite a chave RSA no celular, escolha o aparelho na barra do Studio e clique **Run ▶**.
    Sem cabo: *Opções do desenvolvedor → Depuração sem fio* → *Pair Devices Using Wi-Fi* no Studio.
-6. Logs: no Logcat filtre por `tag:ProLens`.
+6. Logs: no Logcat filtre por `tag:Lensmax`.
 
-As fotos ficam em **Galeria → Pictures/ProLens** (`PRO_*.jpg`, `PRO_*_AI.jpg`, `PRO_*.dng`).
+As fotos ficam em **Galeria → Pictures/Lensmax** (`LMX_*.jpg`, `LMX_*_AI.jpg`, `LMX_*.dng`).
 
 ## Comportamento de hardware
 

@@ -1,4 +1,4 @@
-package com.prolens.camera.core.pipeline
+package com.lensmax.camera.core.pipeline
 
 import android.content.ContentValues
 import android.content.Context
@@ -7,13 +7,13 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.camera.core.ImageCapture
 import androidx.exifinterface.media.ExifInterface
-import com.prolens.camera.core.camera.ExposureTelemetry
+import com.lensmax.camera.core.camera.ExposureTelemetry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.Locale
 
-/** Grava na galeria pública (Pictures/ProLens) via MediaStore — sem permissão de armazenamento (API 29+). */
+/** Grava na galeria pública (Pictures/Lensmax) via MediaStore — sem permissão de armazenamento (API 29+). */
 class MediaStoreSaver(context: Context) {
 
     private val resolver = context.applicationContext.contentResolver
@@ -48,7 +48,7 @@ class MediaStoreSaver(context: Context) {
                 resolver.openFileDescriptor(uri, "rw")?.use { pfd ->
                     ExifInterface(pfd.fileDescriptor).apply {
                         setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation(rotationDegrees).toString())
-                        setAttribute(ExifInterface.TAG_SOFTWARE, "ProLens")
+                        setAttribute(ExifInterface.TAG_SOFTWARE, "Lensmax")
                         if (getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY) == null) {
                             exposure?.iso?.let { setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, it.toString()) }
                         }
@@ -88,7 +88,7 @@ class MediaStoreSaver(context: Context) {
     }
 
     private companion object {
-        const val TAG = "ProLens/Saver"
-        const val ALBUM = "Pictures/ProLens"
+        const val TAG = "Lensmax/Saver"
+        const val ALBUM = "Pictures/Lensmax"
     }
 }

@@ -1,4 +1,4 @@
-package com.prolens.camera.feature.viewfinder
+package com.lensmax.camera.feature.viewfinder
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -68,11 +68,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.prolens.camera.core.camera.CameraCapabilities
-import com.prolens.camera.core.camera.CaptureFormat
-import com.prolens.camera.core.camera.ExposureTelemetry
-import com.prolens.camera.core.camera.Histogram
-import com.prolens.camera.core.camera.ManualSettings
+import com.lensmax.camera.core.camera.CameraCapabilities
+import com.lensmax.camera.core.camera.CaptureFormat
+import com.lensmax.camera.core.camera.ExposureTelemetry
+import com.lensmax.camera.core.camera.Histogram
+import com.lensmax.camera.core.camera.ManualSettings
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.exp
@@ -578,7 +578,7 @@ private fun PermissionRequest(onRequest: () -> Unit) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("O ProLens precisa da câmera para funcionar.", color = Color.White, fontSize = 16.sp)
+        Text("O Lensmax precisa da câmera para funcionar.", color = Color.White, fontSize = 16.sp)
         Spacer(Modifier.height(16.dp))
         Button(onClick = onRequest) { Text("Permitir câmera") }
     }

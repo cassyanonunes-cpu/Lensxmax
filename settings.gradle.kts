@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ProLens"
+rootProject.name = "Lensmax"
 include(":app")

@@ -1,4 +1,4 @@
-package com.prolens.camera.feature.viewfinder
+package com.lensmax.camera.feature.viewfinder
 
 import android.app.Application
 import android.net.Uri
@@ -8,10 +8,10 @@ import androidx.camera.core.Preview
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
-import com.prolens.camera.CameraApp
-import com.prolens.camera.core.camera.CameraManager
-import com.prolens.camera.core.camera.CaptureFormat
-import com.prolens.camera.core.pipeline.PipelineEvent
+import com.lensmax.camera.CameraApp
+import com.lensmax.camera.core.camera.CameraManager
+import com.lensmax.camera.core.camera.CaptureFormat
+import com.lensmax.camera.core.pipeline.PipelineEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,7 +97,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         pipeline.submit(frame, state.aiEnabled)
                     }
                     CaptureFormat.RAW_DNG -> {
-                        val name = "PRO_" + LocalDateTime.now().format(NAME_FORMAT) + ".dng"
+                        val name = "LMX_" + LocalDateTime.now().format(NAME_FORMAT) + ".dng"
                         val uri = camera.captureToFile(container.mediaStoreSaver.rawOutputOptions(name))
                         _ui.update { it.copy(lastSavedUri = uri) }
                     }

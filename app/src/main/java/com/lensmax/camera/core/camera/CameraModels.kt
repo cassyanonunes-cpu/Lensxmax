@@ -1,4 +1,4 @@
-package com.prolens.camera.core.camera
+package com.lensmax.camera.core.camera
 
 /** Formato de saída do ImageCapture. RAW exige rebind da sessão. */
 enum class CaptureFormat { JPEG, RAW_DNG }
