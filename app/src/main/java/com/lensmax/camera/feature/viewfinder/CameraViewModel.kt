@@ -32,6 +32,8 @@ data class CameraUiState(
     val inFlightCaptures: Int = 0,
     val lastSavedUri: Uri? = null,
     val lastEnhancedUri: Uri? = null,
+    /** Foto recém-salva para a qual oferecemos "Aprimorar" por alguns segundos. */
+    val offerRetouchUri: Uri? = null,
     val evIndex: Int = 0,
     val message: String? = null,
 )
@@ -49,8 +51,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     val telemetry = camera.telemetry
     val histogram = camera.histogram
     val manual = camera.manual
+    val zoom = camera.zoom
     val pendingProcessing = pipeline.pending
     val aiAvailable: Boolean get() = pipeline.hasEnhancer
+
+    private var lastOriginalId = -1L
 
     /** Feedback instantâneo do obturador (flash na tela), emitido no toque — antes da captura terminar. */
     private val _shutter = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
@@ -60,8 +65,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             pipeline.events.collect { e ->
                 when (e) {
-                    is PipelineEvent.OriginalSaved -> _ui.update { it.copy(lastSavedUri = e.uri) }
-                    is PipelineEvent.EnhancedSaved -> _ui.update { it.copy(lastEnhancedUri = e.uri) }
+                    is PipelineEvent.OriginalSaved -> {
+                        lastOriginalId = e.id
+                        _ui.update { it.copy(lastSavedUri = e.uri, lastEnhancedUri = null, offerRetouchUri = e.uri) }
+                    }
+                    is PipelineEvent.EnhancedSaved ->
+                        if (e.id == lastOriginalId) _ui.update { it.copy(lastEnhancedUri = e.uri) }
                     is PipelineEvent.Failed -> _ui.update { it.copy(message = "Falha ao salvar: ${e.error.message}") }
                 }
             }
@@ -99,7 +108,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     CaptureFormat.RAW_DNG -> {
                         val name = "LMX_" + LocalDateTime.now().format(NAME_FORMAT) + ".dng"
                         val uri = camera.captureToFile(container.mediaStoreSaver.rawOutputOptions(name))
-                        _ui.update { it.copy(lastSavedUri = uri) }
+                        _ui.update { it.copy(lastSavedUri = uri, lastEnhancedUri = null, offerRetouchUri = uri) }
                     }
                 }
             } catch (ce: CancellationException) {
@@ -133,6 +142,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleAi() = _ui.update { it.copy(aiEnabled = !it.aiEnabled) }
     fun toggleProPanel() = _ui.update { it.copy(showProPanel = !it.showProPanel) }
     fun consumeMessage() = _ui.update { it.copy(message = null) }
+    fun dismissRetouchOffer() = _ui.update { it.copy(offerRetouchUri = null) }
+
+    fun unbindCamera() = camera.unbind()
+
+    fun setZoom(ratio: Float) = camera.setZoomRatio(ratio)
+    fun zoomBy(factor: Float) = camera.zoomBy(factor)
 
     fun onTap(factory: MeteringPointFactory, x: Float, y: Float): Boolean = camera.tapToFocus(factory, x, y)
     fun setTargetRotation(rotation: Int) = camera.setTargetRotation(rotation)

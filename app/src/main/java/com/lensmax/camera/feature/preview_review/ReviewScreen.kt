@@ -1,0 +1,305 @@
+package com.lensmax.camera.feature.preview_review
+
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+private val Accent = Color(0xFFFFC94D)
+private val PanelBg = Color(0xFF15151A).copy(alpha = 0.94f)
+
+@Composable
+fun ReviewScreen(
+    uri: Uri,
+    enhancedUri: Uri?,
+    startRetouch: Boolean,
+    onClose: () -> Unit,
+    vm: ReviewViewModel = viewModel(),
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(uri, startRetouch) { vm.open(uri, enhancedUri, startRetouch) }
+    LaunchedEffect(state.message) {
+        if (state.message != null) { delay(2500); vm.consumeMessage() }
+    }
+
+    val close = {
+        vm.clear()
+        onClose()
+    }
+    BackHandler {
+        if (state.retouchMode) vm.cancelRetouch() else close()
+    }
+
+    // Transformação de visualização (pinça/arrasto), compartilhada com o mapeamento do toque.
+    var userScale by remember { mutableFloatStateOf(1f) }
+    var userOffset by remember { mutableStateOf(Offset.Zero) }
+    var brushDp by remember { mutableFloatStateOf(22f) }
+    var lastMark by remember { mutableStateOf<Offset?>(null) }
+    var comparing by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+
+    LaunchedEffect(lastMark) { if (lastMark != null) { delay(500); lastMark = null } }
+
+    val bitmap: Bitmap? = when {
+        state.retouchMode && comparing -> vm.original
+        state.retouchMode -> vm.edit
+        state.showEnhanced -> vm.enhanced
+        else -> vm.original
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (bitmap != null) {
+            val image = remember(bitmap) { bitmap.asImageBitmap() }
+            Canvas(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { centroid, pan, zoom, _ ->
+                            val c = Offset(size.width / 2f, size.height / 2f)
+                            val newScale = (userScale * zoom).coerceIn(1f, 10f)
+                            val k = newScale / userScale
+                            userOffset = (userOffset - (centroid - c)) * k + (centroid - c) + pan
+                            userScale = newScale
+                        }
+                    }
+                    .pointerInput(state.retouchMode) {
+                        detectTapGestures(
+                            onDoubleTap = { userScale = 1f; userOffset = Offset.Zero },
+                            onTap = { p ->
+                                if (!state.retouchMode) return@detectTapGestures
+                                val bmp = vm.edit ?: return@detectTapGestures
+                                val m = mapping(size.width.toFloat(), size.height.toFloat(), bmp, userScale, userOffset)
+                                val ix = (p.x - m.left) / m.scale
+                                val iy = (p.y - m.top) / m.scale
+                                if (ix < 0 || iy < 0 || ix >= bmp.width || iy >= bmp.height) return@detectTapGestures
+                                val radiusImg = with(density) { brushDp.dp.toPx() } / m.scale
+                                vm.healAt(ix, iy, radiusImg)
+                                lastMark = p
+                            },
+                        )
+                    }
+            ) {
+                @Suppress("UNUSED_VARIABLE")
+                val v = state.version // lido no draw: cada retoque redesenha
+                val m = mapping(size.width, size.height, bitmap, userScale, userOffset)
+                drawImage(
+                    image = image,
+                    dstOffset = IntOffset(m.left.roundToInt(), m.top.roundToInt()),
+                    dstSize = IntSize((bitmap.width * m.scale).roundToInt(), (bitmap.height * m.scale).roundToInt()),
+                    filterQuality = FilterQuality.Medium,
+                )
+                lastMark?.let {
+                    drawCircle(Accent, radius = brushDp.dp.toPx(), center = it, style = Stroke(2.dp.toPx()))
+                }
+            }
+        }
+
+        if (state.loading || state.preparingRetouch || state.saving) {
+            CircularProgressIndicator(Modifier.align(Alignment.Center).size(36.dp), color = Accent)
+        }
+
+        // ---------- barra superior
+        Row(
+            Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Pill("←  Voltar", onClick = { if (state.retouchMode) vm.cancelRetouch() else close() })
+            if (!state.retouchMode && state.enhancedUri != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Pill("Original", active = !state.showEnhanced, onClick = { if (state.showEnhanced) vm.toggleEnhanced() })
+                    Pill("IA", active = state.showEnhanced, onClick = { if (!state.showEnhanced) vm.toggleEnhanced() })
+                }
+            }
+        }
+
+        state.message?.let {
+            Text(
+                it,
+                color = Color.White,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+
+        // ---------- painel inferior
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()) {
+            if (state.retouchMode) {
+                RetouchPanel(
+                    brushDp = brushDp,
+                    onBrush = { brushDp = it },
+                    undoCount = state.undoCount,
+                    saved = state.savedUri != null,
+                    onUndo = vm::undo,
+                    onCompare = { comparing = it },
+                    onCancel = vm::cancelRetouch,
+                    onSave = vm::saveRetouch,
+                )
+            } else if (!state.loading) {
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Pill("✨  Aprimorar · remover imperfeições", active = true, onClick = vm::enterRetouch)
+                }
+            }
+        }
+    }
+}
+
+/** A "caixa" de aprimoramento pós-foto. */
+@Composable
+private fun RetouchPanel(
+    brushDp: Float,
+    onBrush: (Float) -> Unit,
+    undoCount: Int,
+    saved: Boolean,
+    onUndo: () -> Unit,
+    onCompare: (Boolean) -> Unit,
+    onCancel: () -> Unit,
+    onSave: () -> Unit,
+) {
+    Column(
+        Modifier
+            .padding(12.dp)
+            .fillMaxWidth()
+            .background(PanelBg, RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Remover imperfeições", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Toque sobre a espinha ou mancha. Use dois dedos para aproximar; toque duplo volta ao normal.",
+            color = Color.White.copy(alpha = 0.7f),
+            fontSize = 12.sp,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Pincel", color = Color.White, fontSize = 12.sp, modifier = Modifier.width(52.dp))
+            Slider(
+                value = brushDp,
+                onValueChange = onBrush,
+                valueRange = 8f..60f,
+                colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
+                modifier = Modifier.weight(1f),
+            )
+            Box(Modifier.width(52.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size((brushDp * 0.8f).coerceAtMost(44f).dp)
+                        .border(1.5.dp, Accent, CircleShape)
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Pill("↶ Desfazer ($undoCount)", enabled = undoCount > 0, onClick = onUndo)
+            // Segurar = mostra o original
+            Text(
+                "Antes",
+                color = Color.White,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(20.dp))
+                    .pointerInput(Unit) {
+                        detectTapGestures(onPress = {
+                            onCompare(true)
+                            tryAwaitRelease()
+                            onCompare(false)
+                        })
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Cancelar", onClick = onCancel)
+            Pill(if (saved) "Salvo ✓" else "Salvar cópia", active = true, enabled = undoCount > 0 && !saved, onClick = onSave)
+        }
+    }
+}
+
+@Composable
+private fun Pill(text: String, active: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    Text(
+        text,
+        color = when {
+            !enabled -> Color.White.copy(alpha = 0.35f)
+            active -> Color.Black
+            else -> Color.White
+        },
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier
+            .background(
+                if (active && enabled) Accent else Color.White.copy(alpha = 0.12f),
+                RoundedCornerShape(20.dp),
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    )
+}
+
+private class ImageMapping(val left: Float, val top: Float, val scale: Float)
+
+/** Imagem "fit" centralizada + zoom/offset do usuário. Usado no desenho E no toque (mesma conta). */
+private fun mapping(cw: Float, ch: Float, bmp: Bitmap, userScale: Float, userOffset: Offset): ImageMapping {
+    val fit = min(cw / bmp.width, ch / bmp.height)
+    val s = fit * userScale
+    val left = cw / 2f + userOffset.x - bmp.width * s / 2f
+    val top = ch / 2f + userOffset.y - bmp.height * s / 2f
+    return ImageMapping(left, top, s)
+}

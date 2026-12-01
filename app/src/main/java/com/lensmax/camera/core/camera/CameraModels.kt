@@ -42,3 +42,6 @@ class CapturedFrame(
     val sensorTimestampNs: Long,
     val exposure: ExposureTelemetry,
 )
+
+/** Estado de zoom da lente atual (min < 1 = ultra-wide exposta pela câmera lógica). */
+data class ZoomInfo(val ratio: Float = 1f, val min: Float = 1f, val max: Float = 1f)

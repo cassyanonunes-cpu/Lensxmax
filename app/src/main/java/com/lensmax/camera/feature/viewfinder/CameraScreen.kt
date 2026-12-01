@@ -1,6 +1,7 @@
 package com.lensmax.camera.feature.viewfinder
 
 import android.Manifest
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.hardware.camera2.CaptureRequest
 import android.view.HapticFeedbackConstants
@@ -17,6 +18,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -46,7 +49,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +79,9 @@ import com.lensmax.camera.core.camera.CaptureFormat
 import com.lensmax.camera.core.camera.ExposureTelemetry
 import com.lensmax.camera.core.camera.Histogram
 import com.lensmax.camera.core.camera.ManualSettings
+import com.lensmax.camera.core.camera.ZoomInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.exp
@@ -85,7 +94,10 @@ private val HudBg = Color.Black.copy(alpha = 0.45f)
 // =====================================================================================  entrada
 
 @Composable
-fun CameraScreen(vm: CameraViewModel = viewModel()) {
+fun CameraScreen(
+    onOpenReview: (uri: Uri, enhancedUri: Uri?, startRetouch: Boolean) -> Unit,
+    vm: CameraViewModel = viewModel(),
+) {
     val context = LocalContext.current
     var granted by remember {
         mutableStateOf(
@@ -98,13 +110,16 @@ fun CameraScreen(vm: CameraViewModel = viewModel()) {
     }
     LaunchedEffect(Unit) { if (!granted) launcher.launch(Manifest.permission.CAMERA) }
 
-    if (granted) Viewfinder(vm) else PermissionRequest { launcher.launch(Manifest.permission.CAMERA) }
+    if (granted) Viewfinder(vm, onOpenReview) else PermissionRequest { launcher.launch(Manifest.permission.CAMERA) }
 }
 
 // =====================================================================================  visor
 
 @Composable
-private fun Viewfinder(vm: CameraViewModel) {
+private fun Viewfinder(
+    vm: CameraViewModel,
+    onOpenReview: (uri: Uri, enhancedUri: Uri?, startRetouch: Boolean) -> Unit,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -114,6 +129,12 @@ private fun Viewfinder(vm: CameraViewModel) {
     val histogram by vm.histogram.collectAsStateWithLifecycle()
     val manual by vm.manual.collectAsStateWithLifecycle()
     val pending by vm.pendingProcessing.collectAsStateWithLifecycle()
+    val zoom by vm.zoom.collectAsStateWithLifecycle()
+
+    // Oferta "Aprimorar" some sozinha depois de alguns segundos
+    LaunchedEffect(ui.offerRetouchUri) {
+        if (ui.offerRetouchUri != null) { delay(5000); vm.dismissRetouchOffer() }
+    }
 
     // PreviewView em modo PERFORMANCE (SurfaceView): o preview vai direto ao compositor, sem passar pela UI.
     val previewView = remember {
@@ -127,6 +148,7 @@ private fun Viewfinder(vm: CameraViewModel) {
     LaunchedEffect(lifecycleOwner, ui.lensFacing, ui.format) {
         vm.bindCamera(lifecycleOwner, previewView.surfaceProvider)
     }
+    DisposableEffect(Unit) { onDispose { vm.unbindCamera() } }
 
     // UI travada em retrato; a rotação física vai só para os metadados da captura.
     DisposableEffect(Unit) {
@@ -181,6 +203,10 @@ private fun Viewfinder(vm: CameraViewModel) {
             Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
+                    // Pinça = zoom óptico/digital do CameraX
+                    detectTransformGestures { _, _, z, _ -> if (z != 1f) vm.zoomBy(z) }
+                }
+                .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         if (vm.onTap(previewView.meteringPointFactory, offset.x, offset.y)) {
                             focusPoint = offset
@@ -209,6 +235,8 @@ private fun Viewfinder(vm: CameraViewModel) {
             aiAvailable = vm.aiAvailable,
             onToggleAi = vm::toggleAi,
             onToggleFormat = vm::toggleFormat,
+            proActive = ui.showProPanel,
+            onTogglePro = vm::toggleProPanel,
             modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding(),
         )
 
@@ -243,13 +271,33 @@ private fun Viewfinder(vm: CameraViewModel) {
                 }
             }
 
+            ui.offerRetouchUri?.let { offered ->
+                Text(
+                    "✨  Aprimorar esta foto",
+                    color = Color.Black,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .padding(bottom = 6.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Accent)
+                        .clickable {
+                            vm.dismissRetouchOffer()
+                            onOpenReview(offered, ui.lastEnhancedUri, true)
+                        }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+
             ProcessingStatus(pending = pending, inFlight = ui.inFlightCaptures)
 
+            ZoomBar(zoom = zoom, onZoom = vm::setZoom)
+
             BottomBar(
-                proActive = ui.showProPanel,
-                onToggleLens = vm::toggleLens,
+                lastUri = ui.lastSavedUri,
+                onOpenLast = { ui.lastSavedUri?.let { onOpenReview(it, ui.lastEnhancedUri, false) } },
                 onShutter = vm::onShutter,
-                onTogglePro = vm::toggleProPanel,
+                onToggleLens = vm::toggleLens,
             )
         }
     }
@@ -268,6 +316,8 @@ private fun TopHud(
     aiAvailable: Boolean,
     onToggleAi: () -> Unit,
     onToggleFormat: () -> Unit,
+    proActive: Boolean,
+    onTogglePro: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -301,6 +351,7 @@ private fun TopHud(
                     enabled = format == CaptureFormat.JPEG,
                     onClick = onToggleAi,
                 )
+                HudChip("PRO", active = proActive, onClick = onTogglePro)
             }
         }
         HistogramView(histogram)
@@ -511,11 +562,62 @@ private fun ProcessingStatus(pending: Int, inFlight: Int) {
 }
 
 @Composable
+private fun ZoomBar(zoom: ZoomInfo, onZoom: (Float) -> Unit) {
+    if (zoom.max <= zoom.min + 0.01f) return
+    val presets = buildList {
+        if (zoom.min < 0.95f) add(zoom.min)
+        add(1f)
+        for (p in floatArrayOf(2f, 5f, 10f)) if (p <= zoom.max + 0.01f) add(p)
+    }
+    val matched = presets.any { kotlin.math.abs(it - zoom.ratio) < 0.05f }
+    Row(
+        Modifier
+            .padding(bottom = 4.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(HudBg)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        presets.forEach { p ->
+            val active = kotlin.math.abs(p - zoom.ratio) < 0.05f
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(if (active) Color.White.copy(alpha = 0.18f) else Color.Transparent)
+                    .clickable { onZoom(p) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    formatZoom(p),
+                    color = if (active) Accent else Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        if (!matched) {
+            Text(
+                formatZoom(zoom.ratio) + "×",
+                color = Accent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 6.dp),
+            )
+        }
+    }
+}
+
+private fun formatZoom(r: Float): String =
+    if (r < 1f || r % 1f > 0.05f) String.format(Locale.US, "%.1f", r) else r.roundToInt().toString()
+
+@Composable
 private fun BottomBar(
-    proActive: Boolean,
-    onToggleLens: () -> Unit,
+    lastUri: Uri?,
+    onOpenLast: () -> Unit,
     onShutter: () -> Unit,
-    onTogglePro: () -> Unit,
+    onToggleLens: () -> Unit,
 ) {
     Row(
         Modifier
@@ -524,9 +626,42 @@ private fun BottomBar(
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RoundTextButton("⟲", onClick = onToggleLens)
+        LastPhotoThumb(lastUri, onOpenLast)
         ShutterButton(onShutter)
-        RoundTextButton("PRO", active = proActive, onClick = onTogglePro)
+        RoundTextButton("⟲", onClick = onToggleLens)
+    }
+}
+
+/** Miniatura da última foto (MediaStore gera a thumbnail; nada de decodificar a foto inteira). */
+@Composable
+private fun LastPhotoThumb(uri: Uri?, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val thumb by produceState<android.graphics.Bitmap?>(null, uri) {
+        value = uri?.let {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.loadThumbnail(it, android.util.Size(160, 160), null)
+                }.getOrNull()
+            }
+        }
+    }
+    Box(
+        Modifier
+            .size(52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(HudBg)
+            .border(1.5.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+            .clickable(enabled = uri != null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        thumb?.let {
+            Image(
+                bitmap = it.asImageBitmap(),
+                contentDescription = "Última foto",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }
 

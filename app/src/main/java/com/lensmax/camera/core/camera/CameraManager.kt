@@ -24,12 +24,15 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.MeteringPointFactory
 import androidx.camera.core.Preview
+import androidx.camera.core.ZoomState
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,6 +81,16 @@ class CameraManager(context: Context) {
 
     private val _manual = MutableStateFlow(ManualSettings())
     val manual: StateFlow<ManualSettings> = _manual.asStateFlow()
+
+    private val _zoom = MutableStateFlow(ZoomInfo())
+    val zoom: StateFlow<ZoomInfo> = _zoom.asStateFlow()
+
+    // Alvo local do zoom: o LiveData chega com atraso, e a pinça precisa somar sobre o último pedido.
+    private var targetZoom = 1f
+    private var zoomLiveData: LiveData<ZoomState>? = null
+    private val zoomObserver = Observer<ZoomState> { z ->
+        _zoom.value = ZoomInfo(z.zoomRatio, z.minZoomRatio, z.maxZoomRatio)
+    }
 
     /** Lê ISO/shutter/foco reais do preview, limitado a ~5 Hz para não inundar a UI. */
     private val exposureCallback = object : CameraCaptureSession.CaptureCallback() {
@@ -182,6 +195,7 @@ class CameraManager(context: Context) {
 
         camera = bound
         imageCapture = capture
+        attachZoom(bound)
         boundFormat = if (useRaw) CaptureFormat.RAW_DNG else CaptureFormat.JPEG
         lastRotation = -1
         _capabilities.value = caps
@@ -196,6 +210,26 @@ class CameraManager(context: Context) {
         imageCapture?.targetRotation = rotation
         imageAnalysis?.targetRotation = rotation
     }
+
+    // ------------------------------------------------------------------ zoom
+
+    @MainThread
+    private fun attachZoom(cam: Camera) {
+        zoomLiveData?.removeObserver(zoomObserver)
+        val live = cam.cameraInfo.zoomState
+        live.value?.let { targetZoom = it.zoomRatio }
+        live.observeForever(zoomObserver)
+        zoomLiveData = live
+    }
+
+    fun setZoomRatio(ratio: Float) {
+        val z = _zoom.value
+        targetZoom = ratio.coerceIn(z.min, z.max)
+        camera?.cameraControl?.setZoomRatio(targetZoom)
+    }
+
+    /** Pinça: multiplica sobre o último alvo (não sobre o valor atrasado do LiveData). */
+    fun zoomBy(factor: Float) = setZoomRatio(targetZoom * factor)
 
     // ------------------------------------------------------------------ captura
 
@@ -345,8 +379,22 @@ class CameraManager(context: Context) {
 
     // ------------------------------------------------------------------ ciclo de vida
 
+    /** Solta a câmera sem destruir o gerenciador (ex.: tela de revisão aberta). */
+    @MainThread
+    fun unbind() {
+        zoomLiveData?.removeObserver(zoomObserver)
+        zoomLiveData = null
+        imageAnalysis?.clearAnalyzer()
+        imageAnalysis = null
+        provider?.unbindAll()
+        camera = null
+        imageCapture = null
+    }
+
     @MainThread
     fun release() {
+        zoomLiveData?.removeObserver(zoomObserver)
+        zoomLiveData = null
         imageAnalysis?.clearAnalyzer()
         provider?.unbindAll()
         camera = null
