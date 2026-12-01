@@ -89,7 +89,10 @@ fun ReviewScreen(
 
     LaunchedEffect(lastMark) { if (lastMark != null) { delay(500); lastMark = null } }
 
+    val silhouette = state.retouchMode && state.tool == RetouchTool.SILHOUETTE
     val bitmap: Bitmap? = when {
+        silhouette && comparing -> vm.previewBase
+        silhouette -> vm.previewOut ?: vm.edit
         state.retouchMode && comparing -> vm.original
         state.retouchMode -> vm.edit
         state.showEnhanced -> vm.enhanced
@@ -111,11 +114,11 @@ fun ReviewScreen(
                             userScale = newScale
                         }
                     }
-                    .pointerInput(state.retouchMode) {
+                    .pointerInput(state.retouchMode, state.tool) {
                         detectTapGestures(
                             onDoubleTap = { userScale = 1f; userOffset = Offset.Zero },
                             onTap = { p ->
-                                if (!state.retouchMode) return@detectTapGestures
+                                if (!state.retouchMode || state.tool != RetouchTool.HEAL) return@detectTapGestures
                                 val bmp = vm.edit ?: return@detectTapGestures
                                 val m = mapping(size.width.toFloat(), size.height.toFloat(), bmp, userScale, userOffset)
                                 val ix = (p.x - m.left) / m.scale
@@ -143,7 +146,7 @@ fun ReviewScreen(
             }
         }
 
-        if (state.loading || state.preparingRetouch || state.saving) {
+        if (state.loading || state.preparingRetouch || state.saving || state.applying) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(36.dp), color = Accent)
         }
 
@@ -182,6 +185,11 @@ fun ReviewScreen(
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()) {
             if (state.retouchMode) {
                 RetouchPanel(
+                    state = state,
+                    onTool = vm::selectTool,
+                    onWeights = vm::setWeights,
+                    onFaceOnly = vm::setFaceOnly,
+                    onApplySilhouette = vm::applySilhouette,
                     brushDp = brushDp,
                     onBrush = { brushDp = it },
                     undoCount = state.undoCount,
@@ -196,16 +204,21 @@ fun ReviewScreen(
                     Modifier.fillMaxWidth().padding(16.dp),
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    Pill("✨  Aprimorar · remover imperfeições", active = true, onClick = vm::enterRetouch)
+                    Pill("✨  Aprimorar foto", active = true, onClick = vm::enterRetouch)
                 }
             }
         }
     }
 }
 
-/** A "caixa" de aprimoramento pós-foto. */
+/** A "caixa" de aprimoramento pós-foto: abas de ferramentas + ações comuns. */
 @Composable
 private fun RetouchPanel(
+    state: ReviewState,
+    onTool: (RetouchTool) -> Unit,
+    onWeights: (current: Float, target: Float) -> Unit,
+    onFaceOnly: (Boolean) -> Unit,
+    onApplySilhouette: () -> Unit,
     brushDp: Float,
     onBrush: (Float) -> Unit,
     undoCount: Int,
@@ -223,32 +236,19 @@ private fun RetouchPanel(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Remover imperfeições", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        Text(
-            "Toque sobre a espinha ou mancha. Use dois dedos para aproximar; toque duplo volta ao normal.",
-            color = Color.White.copy(alpha = 0.7f),
-            fontSize = 12.sp,
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Pincel", color = Color.White, fontSize = 12.sp, modifier = Modifier.width(52.dp))
-            Slider(
-                value = brushDp,
-                onValueChange = onBrush,
-                valueRange = 8f..60f,
-                colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
-                modifier = Modifier.weight(1f),
-            )
-            Box(Modifier.width(52.dp), contentAlignment = Alignment.Center) {
-                Box(
-                    Modifier
-                        .size((brushDp * 0.8f).coerceAtMost(44f).dp)
-                        .border(1.5.dp, Accent, CircleShape)
-                )
-            }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Imperfeições", active = state.tool == RetouchTool.HEAL, onClick = { onTool(RetouchTool.HEAL) })
+            Pill("Silhueta", active = state.tool == RetouchTool.SILHOUETTE, onClick = { onTool(RetouchTool.SILHOUETTE) })
         }
+
+        when (state.tool) {
+            RetouchTool.HEAL -> HealTool(brushDp, onBrush)
+            RetouchTool.SILHOUETTE -> SilhouetteTool(state, onWeights, onFaceOnly, onApplySilhouette)
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Pill("↶ Desfazer ($undoCount)", enabled = undoCount > 0, onClick = onUndo)
-            // Segurar = mostra o original
+            // Segurar = mostra o antes
             Text(
                 "Antes",
                 color = Color.White,
@@ -269,6 +269,112 @@ private fun RetouchPanel(
             Pill("Cancelar", onClick = onCancel)
             Pill(if (saved) "Salvo ✓" else "Salvar cópia", active = true, enabled = undoCount > 0 && !saved, onClick = onSave)
         }
+    }
+}
+
+@Composable
+private fun HealTool(brushDp: Float, onBrush: (Float) -> Unit) {
+    Text(
+        "Toque sobre a espinha ou mancha. Dois dedos aproximam; toque duplo volta ao normal.",
+        color = Color.White.copy(alpha = 0.7f),
+        fontSize = 12.sp,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Pincel", color = Color.White, fontSize = 12.sp, modifier = Modifier.width(52.dp))
+        Slider(
+            value = brushDp,
+            onValueChange = onBrush,
+            valueRange = 8f..60f,
+            colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
+            modifier = Modifier.weight(1f),
+        )
+        Box(Modifier.width(52.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .size((brushDp * 0.8f).coerceAtMost(44f).dp)
+                    .border(1.5.dp, Accent, CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SilhouetteTool(
+    state: ReviewState,
+    onWeights: (current: Float, target: Float) -> Unit,
+    onFaceOnly: (Boolean) -> Unit,
+    onApply: () -> Unit,
+) {
+    when (state.silStatus) {
+        SilhouetteStatus.IDLE, SilhouetteStatus.ANALYZING -> {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = Accent)
+                Text("  Analisando corpo e rosto…", color = Color.White, fontSize = 12.sp)
+            }
+            return
+        }
+        SilhouetteStatus.NO_PERSON -> {
+            Text("Nenhuma pessoa detectada nesta foto.", color = Color.White, fontSize = 12.sp)
+            return
+        }
+        SilhouetteStatus.FAILED -> {
+            Text("Não foi possível analisar a foto.", color = Color.White, fontSize = 12.sp)
+            return
+        }
+        SilhouetteStatus.READY -> Unit
+    }
+
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Pill("Corpo inteiro", active = !state.faceOnly, onClick = { onFaceOnly(false) })
+        Pill("Só rosto", active = state.faceOnly, enabled = state.hasFace, onClick = { onFaceOnly(true) })
+    }
+
+    val cur = state.currentKg
+    val delta = (state.targetKg - cur).roundToInt()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Atual", color = Color.White, fontSize = 12.sp, modifier = Modifier.width(52.dp))
+        Slider(
+            value = cur,
+            onValueChange = { c ->
+                val v = c.roundToInt().toFloat()
+                // mantém a mesma diferença ao mudar o peso atual
+                onWeights(v, v + (state.targetKg - state.currentKg))
+            },
+            valueRange = 40f..160f,
+            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White.copy(alpha = 0.6f)),
+            modifier = Modifier.weight(1f),
+        )
+        Text("${cur.roundToInt()} kg", color = Color.White, fontSize = 12.sp, modifier = Modifier.width(56.dp))
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Desejado", color = Accent, fontSize = 12.sp, modifier = Modifier.width(52.dp))
+        Slider(
+            value = state.targetKg,
+            onValueChange = { t -> onWeights(cur, t.roundToInt().toFloat()) },
+            valueRange = (cur * 0.70f)..(cur * 1.15f),
+            colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            "${state.targetKg.roundToInt()} kg",
+            color = Accent,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.width(56.dp),
+        )
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            when {
+                delta == 0 -> "Arraste \"Desejado\" para simular"
+                delta < 0 -> "Simulando ${delta} kg · aproximado"
+                else -> "Simulando +${delta} kg · aproximado"
+            },
+            color = Color.White.copy(alpha = 0.7f),
+            fontSize = 12.sp,
+            modifier = Modifier.weight(1f),
+        )
+        Pill("Aplicar", active = true, enabled = delta != 0 && !state.applying, onClick = onApply)
     }
 }
 

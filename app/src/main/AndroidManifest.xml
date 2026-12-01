@@ -18,6 +18,7 @@
     <application
         android:name=".CameraApp"
         android:allowBackup="false"
+        android:largeHeap="true"
         android:label="Lensmax"
         android:theme="@android:style/Theme.Material.NoActionBar">
 

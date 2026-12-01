@@ -86,6 +86,11 @@ dependencies {
     // ---------- EXIF (MediaStore é API do framework, sem dependência) ----------
     implementation("androidx.exifinterface:exifinterface:1.4.1")
 
+    // ---------- IA on-device: ML Kit (modelos embutidos no APK, funcionam offline) ----------
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")  // máscara da pessoa
+    implementation("com.google.mlkit:face-detection:16.1.7")             // contornos do rosto
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2") // Task.await()
+
     // ---------- ML on-device: LiteRT (CompiledModel API, CPU/GPU/NPU) ----------
     implementation("com.google.ai.edge.litert:litert:2.3.0")
     implementation("com.google.ai.edge.litert:litert-gpu:2.3.0")   // aceleração por GPU (opcional)

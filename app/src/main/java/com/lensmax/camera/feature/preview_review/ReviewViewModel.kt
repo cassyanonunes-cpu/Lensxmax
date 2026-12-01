@@ -9,11 +9,16 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lensmax.camera.CameraApp
+import com.lensmax.camera.core.ai.body.BodyAnalysis
+import com.lensmax.camera.core.ai.body.BodyAnalyzer
+import com.lensmax.camera.core.ai.body.SilhouetteParams
+import com.lensmax.camera.core.ai.body.SilhouetteWarper
 import com.lensmax.camera.core.ai.retouch.HealPatch
 import com.lensmax.camera.core.ai.retouch.SpotHealer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,7 +31,11 @@ import java.io.ByteArrayOutputStream
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
+
+enum class RetouchTool { HEAL, SILHOUETTE }
+enum class SilhouetteStatus { IDLE, ANALYZING, READY, NO_PERSON, FAILED }
 
 data class ReviewState(
     val uri: Uri? = null,
@@ -41,6 +50,14 @@ data class ReviewState(
     val message: String? = null,
     /** Incrementa a cada alteração de pixels: força o redesenho do bitmap editado. */
     val version: Int = 0,
+    // ---- silhueta
+    val tool: RetouchTool = RetouchTool.HEAL,
+    val silStatus: SilhouetteStatus = SilhouetteStatus.IDLE,
+    val hasFace: Boolean = false,
+    val faceOnly: Boolean = false,
+    val currentKg: Float = 75f,
+    val targetKg: Float = 75f,
+    val applying: Boolean = false,
 )
 
 /**
@@ -62,7 +79,16 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
     var edit: Bitmap? = null
         private set
 
+    /** Prévia da silhueta em baixa resolução (rápida para arrastar a barra). */
+    var previewBase: Bitmap? = null
+        private set
+    var previewOut: Bitmap? = null
+        private set
+    private var analysis: BodyAnalysis? = null
+    private var previewJob: Job? = null
+
     private val undoStack = ArrayDeque<HealPatch>()
+    private var undoInts = 0L
     private val editLock = Mutex()
     private var loadJob: Job? = null
 
@@ -128,8 +154,7 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(message = "Muito perto da borda da foto") }
                 return@launch
             }
-            undoStack.addLast(patch)
-            if (undoStack.size > MAX_UNDO) undoStack.removeFirst()
+            pushUndo(patch)
             _state.update { it.copy(undoCount = undoStack.size, version = it.version + 1, savedUri = null) }
         }
     }
@@ -139,8 +164,10 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             editLock.withLock {
                 val patch = undoStack.removeLastOrNull() ?: return@withLock
+                undoInts -= patch.pixels.size
                 withContext(Dispatchers.Default) { patch.restore(bmp) }
             }
+            if (_state.value.tool == RetouchTool.SILHOUETTE) rebuildPreview()
             _state.update { it.copy(undoCount = undoStack.size, version = it.version + 1) }
         }
     }
@@ -152,8 +179,12 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
                 if (bmp != null) withContext(Dispatchers.Default) {
                     while (undoStack.isNotEmpty()) undoStack.removeLast().restore(bmp)
                 }
+                undoInts = 0
             }
-            _state.update { it.copy(retouchMode = false, undoCount = 0, version = it.version + 1) }
+            freePreview()
+            _state.update {
+                it.copy(retouchMode = false, undoCount = 0, tool = RetouchTool.HEAL, version = it.version + 1)
+            }
         }
     }
 
@@ -190,11 +221,152 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
 
     fun consumeMessage() = _state.update { it.copy(message = null) }
 
+    private fun pushUndo(patch: HealPatch) {
+        undoStack.addLast(patch)
+        undoInts += patch.pixels.size
+        // Limite por quantidade E por memória (patches de silhueta cobrem boa parte da foto).
+        while (undoStack.size > 1 && (undoStack.size > MAX_UNDO || undoInts > MAX_UNDO_INTS)) {
+            undoInts -= undoStack.removeFirst().pixels.size
+        }
+    }
+
+    // ------------------------------------------------------------------ silhueta
+
+    fun selectTool(tool: RetouchTool) {
+        if (tool == _state.value.tool) return
+        _state.update { it.copy(tool = tool) }
+        if (tool == RetouchTool.SILHOUETTE) {
+            viewModelScope.launch {
+                rebuildPreview()
+                if (analysis == null) analyze()
+            }
+        } else {
+            previewJob?.cancel()
+            freePreview()
+            _state.update { it.copy(version = it.version + 1) }
+        }
+    }
+
+    private suspend fun analyze() {
+        val bmp = edit ?: return
+        _state.update { it.copy(silStatus = SilhouetteStatus.ANALYZING) }
+        try {
+            val a = BodyAnalyzer.analyze(bmp)
+            analysis = a
+            val status = if (a.hasPerson || a.face != null) SilhouetteStatus.READY else SilhouetteStatus.NO_PERSON
+            _state.update {
+                it.copy(
+                    silStatus = status,
+                    hasFace = a.face != null,
+                    // sem corpo detectado mas com rosto (ex.: selfie bem de perto) → modo rosto
+                    faceOnly = it.faceOnly || (!a.hasPerson && a.face != null),
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.e(TAG, "Análise corporal falhou", e)
+            _state.update { it.copy(silStatus = SilhouetteStatus.FAILED, message = "Falha na análise: ${e.message}") }
+        }
+    }
+
+    fun setWeights(currentKg: Float, targetKg: Float) {
+        _state.update { it.copy(currentKg = currentKg, targetKg = targetKg.coerceIn(currentKg * MIN_RATIO, currentKg * MAX_RATIO)) }
+        schedulePreview()
+    }
+
+    fun setFaceOnly(faceOnly: Boolean) {
+        _state.update { it.copy(faceOnly = faceOnly) }
+        schedulePreview()
+    }
+
+    private fun currentParams(): SilhouetteParams {
+        val s = _state.value
+        return SilhouetteParams.fromWeights(s.currentKg, s.targetKg, includeBody = !s.faceOnly, includeFace = true)
+    }
+
+    private fun schedulePreview() {
+        val a = analysis ?: return
+        val base = previewBase ?: return
+        val out = previewOut ?: return
+        previewJob?.cancel()
+        previewJob = viewModelScope.launch {
+            delay(30) // agrupa eventos da barra
+            SilhouetteWarper.render(base, out, a, currentParams())
+            _state.update { it.copy(version = it.version + 1) }
+        }
+    }
+
+    private suspend fun rebuildPreview() {
+        val bmp = edit ?: return
+        val (base, out) = editLock.withLock {
+            withContext(Dispatchers.Default) {
+                val s = min(1f, PREVIEW_DIM.toFloat() / max(bmp.width, bmp.height))
+                val b = Bitmap.createScaledBitmap(bmp, (bmp.width * s).roundToInt(), (bmp.height * s).roundToInt(), true)
+                b to b.copy(Bitmap.Config.ARGB_8888, true)
+            }
+        }
+        previewBase = base
+        previewOut = out
+        _state.update { it.copy(version = it.version + 1) }
+        schedulePreview()
+    }
+
+    private fun freePreview() {
+        previewBase = null
+        previewOut = null
+    }
+
+    /** Aplica na foto em resolução cheia, in-place, guardando as linhas alteradas para desfazer. */
+    fun applySilhouette() {
+        val bmp = edit ?: return
+        val a = analysis ?: return
+        val params = currentParams()
+        if (params.isIdentity) {
+            _state.update { it.copy(message = "Ajuste a barra de peso desejado") }
+            return
+        }
+        val rows = SilhouetteWarper.affectedRows(a, params, bmp.height) ?: return
+        _state.update { it.copy(applying = true) }
+        viewModelScope.launch {
+            try {
+                editLock.withLock {
+                    val h = rows.last - rows.first + 1
+                    val backup = IntArray(bmp.width * h)
+                    withContext(Dispatchers.Default) { bmp.getPixels(backup, 0, bmp.width, 0, rows.first, bmp.width, h) }
+                    SilhouetteWarper.render(bmp, bmp, a, params, rows)
+                    pushUndo(HealPatch(0, rows.first, bmp.width, h, backup))
+                }
+                _state.update {
+                    it.copy(
+                        applying = false,
+                        undoCount = undoStack.size,
+                        savedUri = null,
+                        targetKg = it.currentKg,
+                        message = "Ajuste aplicado",
+                    )
+                }
+                // A geometria mudou: nova análise sobre a foto já ajustada.
+                analysis = null
+                rebuildPreview()
+                analyze()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: OutOfMemoryError) {
+                _state.update { it.copy(applying = false, message = "Memória insuficiente para aplicar") }
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ memória
 
     fun clear() {
         loadJob?.cancel()
         undoStack.clear()
+        undoInts = 0
+        previewJob?.cancel()
+        freePreview()
+        analysis = null
         original = null
         enhanced = null
         edit = null
@@ -234,6 +406,10 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
         const val TAG = "Lensmax/Review"
         const val MAX_DIM = 4096
         const val MAX_UNDO = 40
+        const val MAX_UNDO_INTS = 20_000_000L // ~80 MB
+        const val PREVIEW_DIM = 1280
+        const val MIN_RATIO = 0.70f  // até −30% do peso
+        const val MAX_RATIO = 1.15f  // até +15%
         val NAME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS")
     }
 }
