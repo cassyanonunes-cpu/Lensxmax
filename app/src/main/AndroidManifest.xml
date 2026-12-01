@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- O app só faz sentido com câmera. -->
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="true" />
+
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <!--
+        Armazenamento: com minSdk 29, gravar as PRÓPRIAS fotos em Pictures/ProLens via MediaStore
+        NÃO exige permissão. Só será preciso se, no futuro, o app ler fotos de outros apps:
+        <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />                         (API 33+)
+        <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    -->
+
+    <application
+        android:name=".CameraApp"
+        android:allowBackup="false"
+        android:label="ProLens"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+
+        <!-- Bibliotecas do fabricante usadas pelo delegate de GPU do LiteRT (opcionais: fallback para CPU). -->
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Permite abrir o app pelo atalho de câmera do sistema (duplo toque no botão de energia). -->
+            <intent-filter>
+                <action android:name="android.media.action.STILL_IMAGE_CAMERA" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
