@@ -179,7 +179,7 @@ object SilhouetteWarper {
     private fun bodyWeight(a: BodyAnalysis, ny: Float): Float {
         val start = bodyStart(a)
         val f = a.face
-        val full = if (f != null) start + f.height * 0.45f else start + (a.personBottom - a.personTop) * 0.08f
+        val full = if (f != null) start + f.height * 0.9f else start + (a.personBottom - a.personTop) * 0.08f
         if (ny <= start || ny > a.personBottom) return 0f
         return smooth((ny - start) / (full - start))
     }
