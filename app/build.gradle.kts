@@ -60,10 +60,6 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$camerax")     // + Camera2 interop (ISO, shutter, foco manual)
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")        // PreviewView
-    // ProcessCameraProvider estende ListenableFuture (Guava): sem a classe no classpath,
-    // o Kotlin não enxerga awaitInstance/bindToLifecycle.
-    implementation("androidx.concurrent:concurrent-futures-ktx:1.3.0")
-    implementation("com.google.guava:listenablefuture:1.0")
     // Opcionais:
     // implementation("androidx.camera:camera-compose:$camerax")    // CameraXViewfinder nativo de Compose
     // implementation("androidx.camera:camera-extensions:$camerax") // Night/HDR do fabricante (quando expostos)
