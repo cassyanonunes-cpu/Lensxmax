@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.lensmax.camera.CameraApp
 import com.lensmax.camera.core.ai.body.BodyAnalysis
 import com.lensmax.camera.core.ai.body.BodyAnalyzer
+import com.lensmax.camera.core.ai.body.PixelSource
 import com.lensmax.camera.core.ai.body.SilhouetteParams
 import com.lensmax.camera.core.ai.body.SilhouetteWarper
 import com.lensmax.camera.core.ai.retouch.HealPatch
@@ -84,6 +85,7 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var previewOut: Bitmap? = null
         private set
+    private var previewSource: PixelSource? = null
     private var analysis: BodyAnalysis? = null
     private var previewJob: Job? = null
 
@@ -287,12 +289,12 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun schedulePreview() {
         val a = analysis ?: return
-        val base = previewBase ?: return
+        val src = previewSource ?: return
         val out = previewOut ?: return
         previewJob?.cancel()
         previewJob = viewModelScope.launch {
             delay(30) // agrupa eventos da barra
-            SilhouetteWarper.render(base, out, a, currentParams())
+            SilhouetteWarper.render(src, out, a, currentParams(), 0 until out.height)
             _state.update { it.copy(version = it.version + 1) }
         }
     }
@@ -306,6 +308,7 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
                 b to b.copy(Bitmap.Config.ARGB_8888, true)
             }
         }
+        previewSource = withContext(Dispatchers.Default) { SilhouetteWarper.fullSource(base) }
         previewBase = base
         previewOut = out
         _state.update { it.copy(version = it.version + 1) }
@@ -315,6 +318,7 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
     private fun freePreview() {
         previewBase = null
         previewOut = null
+        previewSource = null
     }
 
     /** Aplica na foto em resolução cheia, in-place, guardando as linhas alteradas para desfazer. */
@@ -326,16 +330,20 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(message = "Ajuste a barra de peso desejado") }
             return
         }
-        val rows = SilhouetteWarper.affectedRows(a, params, bmp.height) ?: return
+        val rows = SilhouetteWarper.affectedRows(a, params, bmp.width, bmp.height) ?: return
         _state.update { it.copy(applying = true) }
         viewModelScope.launch {
             try {
                 editLock.withLock {
-                    val h = rows.last - rows.first + 1
-                    val backup = IntArray(bmp.width * h)
-                    withContext(Dispatchers.Default) { bmp.getPixels(backup, 0, bmp.width, 0, rows.first, bmp.width, h) }
-                    SilhouetteWarper.render(bmp, bmp, a, params, rows)
-                    pushUndo(HealPatch(0, rows.first, bmp.width, h, backup))
+                    // Cópia das linhas originais (com margem): é a fonte da deformação E o "desfazer".
+                    val m = SilhouetteWarper.sourceMargin(bmp.width, bmp.height)
+                    val y0 = (rows.first - m).coerceAtLeast(0)
+                    val y1 = (rows.last + m).coerceAtMost(bmp.height - 1)
+                    val hh = y1 - y0 + 1
+                    val backup = IntArray(bmp.width * hh)
+                    withContext(Dispatchers.Default) { bmp.getPixels(backup, 0, bmp.width, 0, y0, bmp.width, hh) }
+                    SilhouetteWarper.render(PixelSource(backup, bmp.width, y0, hh), bmp, a, params, rows)
+                    pushUndo(HealPatch(0, y0, bmp.width, hh, backup))
                 }
                 _state.update {
                     it.copy(

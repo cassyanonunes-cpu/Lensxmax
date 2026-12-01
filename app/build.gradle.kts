@@ -89,6 +89,7 @@ dependencies {
     // ---------- IA on-device: ML Kit (modelos embutidos no APK, funcionam offline) ----------
     implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")  // máscara da pessoa
     implementation("com.google.mlkit:face-detection:16.1.7")             // contornos do rosto
+    implementation("com.google.mlkit:pose-detection-accurate:18.0.0-beta5") // esqueleto (33 pontos)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2") // Task.await()
 
     // ---------- ML on-device: LiteRT (CompiledModel API, CPU/GPU/NPU) ----------
