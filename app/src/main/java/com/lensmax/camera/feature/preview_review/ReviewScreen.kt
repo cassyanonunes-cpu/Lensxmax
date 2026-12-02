@@ -22,7 +22,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -91,6 +98,8 @@ fun ReviewScreen(
 
     val silhouette = state.retouchMode && state.tool == RetouchTool.SILHOUETTE
     val bitmap: Bitmap? = when {
+        silhouette && state.engine == SilEngine.GEMINI && comparing -> vm.edit
+        silhouette && state.engine == SilEngine.GEMINI -> vm.geminiResult ?: vm.edit
         silhouette && comparing -> vm.previewBase
         silhouette -> vm.previewOut ?: vm.edit
         state.retouchMode && comparing -> vm.original
@@ -146,7 +155,7 @@ fun ReviewScreen(
             }
         }
 
-        if (state.loading || state.preparingRetouch || state.saving || state.applying) {
+        if (state.loading || state.preparingRetouch || state.saving || state.applying || state.geminiBusy) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(36.dp), color = Accent)
         }
 
@@ -181,6 +190,8 @@ fun ReviewScreen(
             )
         }
 
+        if (state.showKeyDialog) GeminiKeyDialog(state, vm)
+
         // ---------- painel inferior
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()) {
             if (state.retouchMode) {
@@ -190,6 +201,7 @@ fun ReviewScreen(
                     onWeights = vm::setWeights,
                     onFaceOnly = vm::setFaceOnly,
                     onApplySilhouette = vm::applySilhouette,
+                    vm = vm,
                     brushDp = brushDp,
                     onBrush = { brushDp = it },
                     undoCount = state.undoCount,
@@ -219,6 +231,7 @@ private fun RetouchPanel(
     onWeights: (current: Float, target: Float) -> Unit,
     onFaceOnly: (Boolean) -> Unit,
     onApplySilhouette: () -> Unit,
+    vm: ReviewViewModel,
     brushDp: Float,
     onBrush: (Float) -> Unit,
     undoCount: Int,
@@ -243,7 +256,14 @@ private fun RetouchPanel(
 
         when (state.tool) {
             RetouchTool.HEAL -> HealTool(brushDp, onBrush)
-            RetouchTool.SILHOUETTE -> SilhouetteTool(state, onWeights, onFaceOnly, onApplySilhouette)
+            RetouchTool.SILHOUETTE -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill("IA Gemini", active = state.engine == SilEngine.GEMINI, onClick = { vm.setEngine(SilEngine.GEMINI) })
+                    Pill("Local (offline)", active = state.engine == SilEngine.LOCAL, onClick = { vm.setEngine(SilEngine.LOCAL) })
+                }
+                if (state.engine == SilEngine.GEMINI) GeminiTool(state, vm, onWeights, onFaceOnly)
+                else SilhouetteTool(state, onWeights, onFaceOnly, onApplySilhouette)
+            }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -267,7 +287,7 @@ private fun RetouchPanel(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Cancelar", onClick = onCancel)
-            Pill(if (saved) "Salvo ✓" else "Salvar cópia", active = true, enabled = undoCount > 0 && !saved, onClick = onSave)
+            Pill(if (saved) "Salvo ✓" else "Salvar cópia", active = true, enabled = (undoCount > 0 || state.aiApplied) && !saved, onClick = onSave)
         }
     }
 }
@@ -324,13 +344,35 @@ private fun SilhouetteTool(
         SilhouetteStatus.READY -> Unit
     }
 
+    WeightControls(state, onWeights, onFaceOnly)
+    val delta = (state.targetKg - state.currentKg).roundToInt()
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            when {
+                delta == 0 -> "Arraste \"Desejado\" para simular"
+                delta < 0 -> "Simulando ${delta} kg · aproximado"
+                else -> "Simulando +${delta} kg · aproximado"
+            },
+            color = Color.White.copy(alpha = 0.7f),
+            fontSize = 12.sp,
+            modifier = Modifier.weight(1f),
+        )
+        Pill("Aplicar", active = true, enabled = delta != 0 && !state.applying, onClick = onApply)
+    }
+}
+
+@Composable
+private fun WeightControls(
+    state: ReviewState,
+    onWeights: (current: Float, target: Float) -> Unit,
+    onFaceOnly: (Boolean) -> Unit,
+) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Pill("Corpo inteiro", active = !state.faceOnly, onClick = { onFaceOnly(false) })
-        Pill("Só rosto", active = state.faceOnly, enabled = state.hasFace, onClick = { onFaceOnly(true) })
+        Pill("Só rosto", active = state.faceOnly, enabled = state.hasFace || state.engine == SilEngine.GEMINI, onClick = { onFaceOnly(true) })
     }
 
     val cur = state.currentKg
-    val delta = (state.targetKg - cur).roundToInt()
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Atual", color = Color.White, fontSize = 12.sp, modifier = Modifier.width(52.dp))
         Slider(
@@ -363,19 +405,134 @@ private fun SilhouetteTool(
             modifier = Modifier.width(56.dp),
         )
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+}
+
+/** Silhueta com IA generativa (Gemini / Nano Banana). */
+@Composable
+private fun GeminiTool(
+    state: ReviewState,
+    vm: ReviewViewModel,
+    onWeights: (current: Float, target: Float) -> Unit,
+    onFaceOnly: (Boolean) -> Unit,
+) {
+    if (!state.geminiConfigured) {
         Text(
-            when {
-                delta == 0 -> "Arraste \"Desejado\" para simular"
-                delta < 0 -> "Simulando ${delta} kg · aproximado"
-                else -> "Simulando +${delta} kg · aproximado"
-            },
-            color = Color.White.copy(alpha = 0.7f),
+            "A IA do Gemini redesenha o corpo de forma realista (gordura, roupa, sombras). " +
+                "Precisa de uma chave de API do Google AI Studio com faturamento ativo. A foto é enviada ao Google.",
+            color = Color.White.copy(alpha = 0.75f),
             fontSize = 12.sp,
-            modifier = Modifier.weight(1f),
         )
-        Pill("Aplicar", active = true, enabled = delta != 0 && !state.applying, onClick = onApply)
+        Pill("Conectar Gemini", active = true, onClick = vm::openKeyDialog)
+        return
     }
+
+    if (state.geminiHasResult) {
+        Text(
+            "Resultado da IA. Segure \"Antes\" para comparar.",
+            color = Color.White.copy(alpha = 0.8f),
+            fontSize = 12.sp,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Aceitar", active = true, onClick = vm::acceptGemini)
+            Pill("Gerar de novo", onClick = vm::generateWithGemini)
+            Pill("Descartar", onClick = vm::discardGemini)
+        }
+        return
+    }
+
+    WeightControls(state, onWeights, onFaceOnly)
+    val delta = (state.targetKg - state.currentKg).roundToInt()
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.geminiBusy) {
+            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = Accent)
+            Text("Gerando… (30–90 s)", color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Pill("Parar", onClick = vm::cancelGemini)
+        } else {
+            Text(
+                when {
+                    delta == 0 -> "Arraste \"Desejado\""
+                    delta < 0 -> "${delta} kg"
+                    else -> "+${delta} kg"
+                } + " · ${state.geminiModel ?: ""}",
+                color = Color.White.copy(alpha = 0.7f),
+                fontSize = 11.sp,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            Pill("Gerar com IA", active = true, enabled = delta != 0, onClick = vm::generateWithGemini)
+        }
+    }
+    Text(
+        "Trocar chave/modelo",
+        color = Accent.copy(alpha = 0.85f),
+        fontSize = 11.sp,
+        modifier = Modifier.clickable(onClick = vm::openKeyDialog),
+    )
+}
+
+@Composable
+private fun GeminiKeyDialog(state: ReviewState, vm: ReviewViewModel) {
+    var key by remember { mutableStateOf("") }
+    val uri = LocalUriHandler.current
+    AlertDialog(
+        onDismissRequest = { if (!state.keyTesting) vm.closeKeyDialog() },
+        title = { Text("Conectar Gemini") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "1. Crie uma chave em aistudio.google.com/apikey\n" +
+                        "2. Ative o faturamento no AI Studio (edição de imagem não tem cota grátis; " +
+                        "o Google AI Pro dá US$ 10/mês em créditos)\n" +
+                        "3. Cole a chave aqui.",
+                    fontSize = 13.sp,
+                )
+                Text(
+                    "Abrir AI Studio",
+                    color = Accent,
+                    fontSize = 13.sp,
+                    modifier = Modifier.clickable { uri.openUri("https://aistudio.google.com/apikey") },
+                )
+                OutlinedTextField(
+                    value = key,
+                    onValueChange = { key = it },
+                    label = { Text("Chave de API") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    enabled = !state.keyTesting,
+                )
+                state.keyError?.let { Text(it, color = Color(0xFFFF6B6B), fontSize = 12.sp) }
+                if (state.geminiModels.size > 1) {
+                    Text("Modelo:", fontSize = 12.sp)
+                    state.geminiModels.take(6).forEach { m ->
+                        Text(
+                            (if (m == state.geminiModel) "● " else "○ ") + m,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable { vm.selectGeminiModel(m) },
+                        )
+                    }
+                }
+                Text(
+                    "A chave fica cifrada só neste celular. Ao usar a IA, a foto é enviada ao Google para processamento.",
+                    fontSize = 11.sp,
+                    color = Color.Gray,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { vm.saveGeminiKey(key) }, enabled = !state.keyTesting && key.isNotBlank()) {
+                Text(if (state.keyTesting) "Testando…" else "Testar e salvar")
+            }
+        },
+        dismissButton = {
+            Row {
+                if (state.geminiConfigured) TextButton(onClick = vm::removeGeminiKey, enabled = !state.keyTesting) { Text("Remover chave") }
+                TextButton(onClick = vm::closeKeyDialog, enabled = !state.keyTesting) {
+                    Text(if (state.geminiConfigured) "Fechar" else "Cancelar")
+                }
+            }
+        },
+    )
 }
 
 @Composable

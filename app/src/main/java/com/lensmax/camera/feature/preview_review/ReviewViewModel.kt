@@ -14,6 +14,10 @@ import com.lensmax.camera.core.ai.body.BodyAnalyzer
 import com.lensmax.camera.core.ai.body.PixelSource
 import com.lensmax.camera.core.ai.body.SilhouetteParams
 import com.lensmax.camera.core.ai.body.SilhouetteWarper
+import com.lensmax.camera.core.ai.gemini.BodyPrompt
+import com.lensmax.camera.core.ai.gemini.GeminiException
+import com.lensmax.camera.core.ai.gemini.GeminiImageClient
+import android.graphics.BitmapFactory
 import com.lensmax.camera.core.ai.retouch.HealPatch
 import com.lensmax.camera.core.ai.retouch.SpotHealer
 import kotlinx.coroutines.CancellationException
@@ -31,12 +35,14 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 enum class RetouchTool { HEAL, SILHOUETTE }
 enum class SilhouetteStatus { IDLE, ANALYZING, READY, NO_PERSON, FAILED }
+enum class SilEngine { GEMINI, LOCAL }
 
 data class ReviewState(
     val uri: Uri? = null,
@@ -59,6 +65,18 @@ data class ReviewState(
     val currentKg: Float = 75f,
     val targetKg: Float = 75f,
     val applying: Boolean = false,
+    // ---- Gemini
+    val engine: SilEngine = SilEngine.GEMINI,
+    val geminiConfigured: Boolean = false,
+    val geminiModel: String? = null,
+    val geminiModels: List<String> = emptyList(),
+    val showKeyDialog: Boolean = false,
+    val keyTesting: Boolean = false,
+    val keyError: String? = null,
+    val geminiBusy: Boolean = false,
+    val geminiHasResult: Boolean = false,
+    /** A foto editável foi substituída pelo resultado da IA (habilita salvar mesmo sem "desfazer"). */
+    val aiApplied: Boolean = false,
 )
 
 /**
@@ -69,6 +87,12 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
 
     private val resolver = app.contentResolver
     private val saver = (app as CameraApp).container.mediaStoreSaver
+    private val gemini = (app as CameraApp).container.geminiSettings
+
+    /** Resultado do Gemini aguardando "Aceitar"/"Descartar". */
+    var geminiResult: Bitmap? = null
+        private set
+    private var geminiJob: Job? = null
 
     private val _state = MutableStateFlow(ReviewState())
     val state: StateFlow<ReviewState> = _state.asStateFlow()
@@ -100,7 +124,7 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         clear()
-        _state.value = ReviewState(uri = uri, enhancedUri = enhancedUri, loading = true)
+        _state.value = withGemini(ReviewState(uri = uri, enhancedUri = enhancedUri, loading = true))
         loadJob = viewModelScope.launch {
             try {
                 original = withContext(Dispatchers.IO) { decode(uri, mutable = false) }
@@ -175,6 +199,20 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancelRetouch() {
+        geminiJob?.cancel()
+        geminiResult = null
+        if (_state.value.aiApplied) {
+            // a foto editável virou o resultado da IA: descarta e volta ao original na próxima edição
+            edit = null
+            undoStack.clear(); undoInts = 0
+            freePreview()
+            analysis = null
+            _state.update {
+                it.copy(retouchMode = false, undoCount = 0, aiApplied = false, geminiHasResult = false,
+                    geminiBusy = false, tool = RetouchTool.HEAL, version = it.version + 1)
+            }
+            return
+        }
         val bmp = edit
         viewModelScope.launch {
             editLock.withLock {
@@ -193,7 +231,7 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
     /** Salva como NOVA foto (_RET): o original nunca é sobrescrito. */
     fun saveRetouch() {
         val bmp = edit ?: return
-        if (undoStack.isEmpty()) {
+        if (undoStack.isEmpty() && !_state.value.aiApplied) {
             _state.update { it.copy(message = "Nenhuma alteração para salvar") }
             return
         }
@@ -222,6 +260,147 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun consumeMessage() = _state.update { it.copy(message = null) }
+
+    // ------------------------------------------------------------------ Gemini
+
+    private fun withGemini(s: ReviewState): ReviewState = s.copy(
+        geminiConfigured = gemini.hasKey,
+        geminiModel = gemini.model,
+        geminiModels = gemini.models,
+    )
+
+    fun setEngine(engine: SilEngine) {
+        _state.update { it.copy(engine = engine, version = it.version + 1) }
+        if (engine == SilEngine.LOCAL) schedulePreview()
+    }
+
+    fun openKeyDialog() = _state.update { it.copy(showKeyDialog = true, keyError = null) }
+    fun closeKeyDialog() = _state.update { it.copy(showKeyDialog = false, keyError = null) }
+
+    /** Testa a chave listando os modelos de imagem disponíveis; só salva se funcionar. */
+    fun saveGeminiKey(rawKey: String) {
+        val key = rawKey.trim()
+        if (key.length < 20) {
+            _state.update { it.copy(keyError = "Cole a chave completa (começa com \"AIza\" ou \"AQ.\").") }
+            return
+        }
+        _state.update { it.copy(keyTesting = true, keyError = null) }
+        viewModelScope.launch {
+            try {
+                val models = GeminiImageClient.listImageModels(key)
+                if (models.isEmpty()) {
+                    _state.update { it.copy(keyTesting = false, keyError = "A chave funciona, mas nenhum modelo de edição de imagem está disponível para ela.") }
+                    return@launch
+                }
+                gemini.saveKey(key)
+                gemini.models = models
+                if (gemini.model !in models) gemini.model = models.first()
+                _state.update {
+                    withGemini(it).copy(keyTesting = false, showKeyDialog = false, message = "Gemini conectado: ${gemini.model}")
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: GeminiException) {
+                _state.update { it.copy(keyTesting = false, keyError = e.message) }
+            } catch (e: Exception) {
+                _state.update { it.copy(keyTesting = false, keyError = "Falha: ${e.message}") }
+            }
+        }
+    }
+
+    fun selectGeminiModel(model: String) {
+        gemini.model = model
+        _state.update { it.copy(geminiModel = model) }
+    }
+
+    fun removeGeminiKey() {
+        gemini.clear()
+        _state.update { withGemini(it).copy(showKeyDialog = false) }
+    }
+
+    /** Envia a foto atual (com retoques já feitos) + instrução anatômica para o Gemini. */
+    fun generateWithGemini() {
+        val bmp = edit ?: return
+        val s = _state.value
+        if (s.targetKg == s.currentKg) {
+            _state.update { it.copy(message = "Arraste \"Desejado\" para escolher o peso") }
+            return
+        }
+        val key = gemini.loadKey()
+        val model = gemini.model
+        if (key == null || model == null) {
+            openKeyDialog()
+            return
+        }
+        geminiJob?.cancel()
+        _state.update { it.copy(geminiBusy = true, geminiHasResult = false) }
+        geminiResult = null
+        geminiJob = viewModelScope.launch {
+            try {
+                val jpeg = editLock.withLock {
+                    withContext(Dispatchers.Default) {
+                        val sc = min(1f, UPLOAD_DIM.toFloat() / max(bmp.width, bmp.height))
+                        val small = if (sc < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * sc).roundToInt(), (bmp.height * sc).roundToInt(), true) else bmp
+                        ByteArrayOutputStream().use { out ->
+                            small.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                            if (small !== bmp) small.recycle()
+                            out.toByteArray()
+                        }
+                    }
+                }
+                val prompt = BodyPrompt.build(s.currentKg, s.targetKg, s.faceOnly)
+                val bytes = GeminiImageClient.editImage(key, model, jpeg, prompt, BodyPrompt.closestAspect(bmp.width, bmp.height))
+                val result = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+                    ?: throw GeminiException("Imagem do Gemini em formato inválido.")
+                geminiResult = result
+                _state.update { it.copy(geminiBusy = false, geminiHasResult = true, version = it.version + 1) }
+            } catch (ce: CancellationException) {
+                _state.update { it.copy(geminiBusy = false) }
+                throw ce
+            } catch (e: GeminiException) {
+                _state.update { it.copy(geminiBusy = false, message = e.message) }
+            } catch (e: Exception) {
+                Log.e(TAG, "Gemini falhou", e)
+                _state.update { it.copy(geminiBusy = false, message = "Falha no Gemini: ${e.message}") }
+            }
+        }
+    }
+
+    fun cancelGemini() {
+        geminiJob?.cancel()
+        _state.update { it.copy(geminiBusy = false) }
+    }
+
+    fun discardGemini() {
+        geminiResult = null
+        _state.update { it.copy(geminiHasResult = false, version = it.version + 1) }
+    }
+
+    /** O resultado vira a nova foto editável (dá para continuar retocando e depois salvar). */
+    fun acceptGemini() {
+        val r = geminiResult ?: return
+        val cur = edit ?: return
+        viewModelScope.launch {
+            val next = editLock.withLock {
+                withContext(Dispatchers.Default) {
+                    val sameAspect = abs(r.width.toFloat() / r.height - cur.width.toFloat() / cur.height) < 0.03f
+                    if (sameAspect) Bitmap.createScaledBitmap(r, cur.width, cur.height, true).let {
+                        if (it.isMutable && it.config == Bitmap.Config.ARGB_8888) it else it.copy(Bitmap.Config.ARGB_8888, true)
+                    } else r.copy(Bitmap.Config.ARGB_8888, true)
+                }
+            }
+            edit = next
+            geminiResult = null
+            undoStack.clear(); undoInts = 0
+            analysis = null
+            _state.update {
+                it.copy(geminiHasResult = false, aiApplied = true, undoCount = 0, savedUri = null,
+                    targetKg = it.targetKg, currentKg = it.targetKg, version = it.version + 1,
+                    message = "Aplicado. Toque em \"Salvar cópia\" para guardar.")
+            }
+            rebuildPreview()
+        }
+    }
 
     private fun pushUndo(patch: HealPatch) {
         undoStack.addLast(patch)
@@ -373,12 +552,14 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
         undoStack.clear()
         undoInts = 0
         previewJob?.cancel()
+        geminiJob?.cancel()
+        geminiResult = null
         freePreview()
         analysis = null
         original = null
         enhanced = null
         edit = null
-        _state.value = ReviewState()
+        _state.value = withGemini(ReviewState())
     }
 
     override fun onCleared() = clear()
@@ -416,6 +597,7 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
         const val MAX_UNDO = 40
         const val MAX_UNDO_INTS = 20_000_000L // ~80 MB
         const val PREVIEW_DIM = 1280
+        const val UPLOAD_DIM = 2048
         const val MIN_RATIO = 0.70f  // até −30% do peso
         const val MAX_RATIO = 1.15f  // até +15%
         val NAME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS")

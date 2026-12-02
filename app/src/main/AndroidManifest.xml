@@ -7,6 +7,8 @@
         android:required="true" />
 
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Só usada pela silhueta com Gemini (opcional, sob demanda do usuário). -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!--
         Armazenamento: com minSdk 29, gravar as PRÓPRIAS fotos em Pictures/Lensmax via MediaStore
