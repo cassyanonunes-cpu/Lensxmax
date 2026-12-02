@@ -1,4 +1,18 @@
-# Lensmax — passo 1 (sessão de câmera + visor)
+# Lensmax
+
+Câmera para Android com controles manuais, RAW, vídeo 4K e retoque com IA.
+
+## Baixar
+
+**[⬇ Baixar a versão mais recente (lensmax.apk)](https://github.com/cassyanonunes-cpu/Lensxmax/releases/latest/download/lensmax.apk)**
+
+Página da versão com instruções: https://github.com/cassyanonunes-cpu/Lensxmax/releases/latest
+
+Requer Android 10 ou mais novo. Na primeira instalação, permita "instalar apps desconhecidos" para o navegador;
+se o Play Protect avisar que o app é desconhecido, toque em *Mais detalhes → Instalar assim mesmo*.
+
+---
+
 
 ## Estrutura
 

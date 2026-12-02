@@ -33,27 +33,68 @@ jobs:
       - name: Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Compilar APK (debug)
+      # A chave de produção vem SÓ dos segredos do repositório (Settings → Secrets → Actions).
+      - name: Preparar chave de assinatura
+        env:
+          KEYSTORE_B64: ${{ secrets.LENSMAX_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Faltam os segredos LENSMAX_KEYSTORE_BASE64 / LENSMAX_KEYSTORE_PASSWORD. Nada foi publicado."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/lensmax-release.p12"
+          echo "LENSMAX_KEYSTORE_FILE=$RUNNER_TEMP/lensmax-release.p12" >> "$GITHUB_ENV"
+
+      - name: Compilar APK de produção
+        env:
+          LENSMAX_KEYSTORE_PASSWORD: ${{ secrets.LENSMAX_KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --stacktrace
+          ./gradlew :app:assembleRelease --stacktrace
+          APK=app/build/outputs/apk/release/app-release.apk
+          [ -f "$APK" ] || { echo "::error::APK de produção não foi assinado"; exit 1; }
+          cp "$APK" lensmax.apk
+          rm -f "$RUNNER_TEMP/lensmax-release.p12"
 
-      - name: Renomear APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk lensmax-debug.apk
+      - name: Conferir assinatura
+        run: |
+          APKSIGNER="$(ls -d $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)"
+          "$APKSIGNER" verify --print-certs lensmax.apk | grep -E "Signer #1 certificate (DN|SHA-256)"
 
       - name: Guardar APK como artefato
         uses: actions/upload-artifact@v4
         with:
           name: lensmax-apk
-          path: lensmax-debug.apk
+          path: lensmax.apk
 
-      - name: Publicar na release "latest" (download direto pelo celular)
+      # Remove o pré-lançamento de teste antigo (assinado com a chave de debug)
+      - name: Remover build de teste antigo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete latest --cleanup-tag -y --repo "$GITHUB_REPOSITORY" || true
+
+      - name: Publicar versão
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: Lensmax (build mais recente)
-          prerelease: true
-          make_latest: false
-          body: "APK gerado automaticamente a partir do commit ${{ github.sha }}."
-          files: lensmax-debug.apk
-          overwrite_files: true
+          tag_name: v1.0.${{ github.run_number }}
+          name: Lensmax 1.0.${{ github.run_number }}
+          make_latest: true
+          prerelease: false
+          files: lensmax.apk
+          body: |
+            ## Lensmax 1.0.${{ github.run_number }}
+
+            **Baixar:** toque em `lensmax.apk` logo abaixo, em *Assets*.
+
+            ### Como instalar
+            1. Baixe o `lensmax.apk` pelo celular.
+            2. Abra o arquivo. Se o Android pedir, permita "instalar apps desconhecidos" para o navegador.
+            3. Se o Play Protect avisar que o app é desconhecido, toque em **Mais detalhes → Instalar assim mesmo**.
+
+            ### O que o app faz
+            - Câmera com controles manuais (ISO, velocidade, foco, balanço de branco), RAW e zoom
+            - Vídeo até 4K
+            - Retoque: remover imperfeições e ajustar silhueta (local ou com IA do Gemini, usando a sua própria chave)
+            - Pode ser a câmera padrão do celular para outros apps
+
+            Requer Android 10 ou mais novo.

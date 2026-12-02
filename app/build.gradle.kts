@@ -16,8 +16,10 @@ android {
         applicationId = "com.lensmax.camera"
         minSdk = 29          // Android 10: MediaStore com RELATIVE_PATH/IS_PENDING e API térmica
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // Número do build do GitHub Actions → cada APK publicado é uma versão maior que a anterior
+        val build = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionCode = build
+        versionName = "1.0.$build"
 
         ndk {
             // Aparelho físico. Para rodar no emulador, acrescente "x86_64".
@@ -25,20 +27,25 @@ android {
         }
     }
 
-    // Chave de debug fixa no repositório: cada APK do CI instala por cima do anterior.
+    // Assinatura de produção: a chave fica SÓ nos segredos do GitHub (nunca no repositório).
+    val keystoreFile = System.getenv("LENSMAX_KEYSTORE_FILE")?.let { file(it) }
     signingConfigs {
-        getByName("debug") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (keystoreFile != null && keystoreFile.exists()) {
+            create("release") {
+                storeFile = keystoreFile
+                storeType = "PKCS12"
+                storePassword = System.getenv("LENSMAX_KEYSTORE_PASSWORD")
+                keyAlias = "lensmax"
+                keyPassword = System.getenv("LENSMAX_KEYSTORE_PASSWORD")
+            }
         }
     }
 
     buildTypes {
         release {
-            // Minificação + assinatura própria entram quando houver release de verdade.
+            // R8 desligado por enquanto: CameraX/ML Kit sem teste em aparelho com minificação.
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -93,7 +100,5 @@ dependencies {
     implementation("com.google.mlkit:pose-detection-accurate:18.0.0-beta5") // esqueleto (33 pontos)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2") // Task.await()
 
-    // ---------- ML on-device: LiteRT (CompiledModel API, CPU/GPU/NPU) ----------
-    implementation("com.google.ai.edge.litert:litert:2.3.0")
-    implementation("com.google.ai.edge.litert:litert-gpu:2.3.0")   // aceleração por GPU (opcional)
+    // LiteRT (modelos próprios) entra quando houver um aprimorador local; hoje a IA usa ML Kit + Gemini.
 }
