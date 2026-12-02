@@ -60,6 +60,7 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$camerax")     // + Camera2 interop (ISO, shutter, foco manual)
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")        // PreviewView
+    implementation("androidx.camera:camera-video:$camerax")       // gravação de vídeo (Recorder)
     // Opcionais:
     // implementation("androidx.camera:camera-compose:$camerax")    // CameraXViewfinder nativo de Compose
     // implementation("androidx.camera:camera-extensions:$camerax") // Night/HDR do fabricante (quando expostos)

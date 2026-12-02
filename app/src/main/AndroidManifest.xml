@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Só usada pela silhueta com Gemini (opcional, sob demanda do usuário). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Som dos vídeos (opcional: sem permissão, grava sem áudio). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!--
         Armazenamento: com minSdk 29, gravar as PRÓPRIAS fotos em Pictures/Lensmax via MediaStore
@@ -38,9 +40,22 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Permite abrir o app pelo atalho de câmera do sistema (duplo toque no botão de energia). -->
+            <!-- Atalhos de câmera do sistema (abrir câmera de foto / de vídeo). -->
             <intent-filter>
                 <action android:name="android.media.action.STILL_IMAGE_CAMERA" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.media.action.VIDEO_CAMERA" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- Pedidos de outros apps: "tirar foto" e "gravar vídeo" (WhatsApp, bancos, navegador...). -->
+            <intent-filter>
+                <action android:name="android.media.action.IMAGE_CAPTURE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.media.action.VIDEO_CAPTURE" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

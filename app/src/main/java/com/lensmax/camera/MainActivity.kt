@@ -14,10 +14,18 @@ import androidx.compose.ui.graphics.Color
 import com.lensmax.camera.feature.preview_review.ReviewScreen
 import com.lensmax.camera.ui.theme.LensmaxTheme
 import com.lensmax.camera.feature.viewfinder.CameraScreen
+import com.lensmax.camera.feature.viewfinder.CameraViewModel
+import androidx.activity.viewModels
 
 class MainActivity : ComponentActivity() {
+
+    /** Mesma instância que o CameraScreen usa (escopo da Activity). */
+    private val cameraVm: CameraViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Pedido de outro app ("tirar foto"/"gravar vídeo") ou atalho de câmera de vídeo
+        cameraVm.setLaunchIntent(intent)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {

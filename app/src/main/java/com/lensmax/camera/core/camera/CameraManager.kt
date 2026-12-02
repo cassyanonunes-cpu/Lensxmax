@@ -29,6 +29,19 @@ import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.FileDescriptorOutputOptions
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.OutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import androidx.core.content.ContextCompat
+import androidx.core.util.Consumer
+import android.annotation.SuppressLint
 import androidx.camera.lifecycle.awaitInstance
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LiveData
@@ -68,6 +81,9 @@ class CameraManager(context: Context) {
     private var imageCapture: ImageCapture? = null
     private var imageAnalysis: ImageAnalysis? = null
     private var boundFormat: CaptureFormat = CaptureFormat.JPEG
+    private var videoCapture: VideoCapture<Recorder>? = null
+    private var recording: Recording? = null
+    val isRecording: Boolean get() = recording != null
     private var lastRotation: Int = -1
 
     private val _capabilities = MutableStateFlow<CameraCapabilities?>(null)
@@ -121,8 +137,10 @@ class CameraManager(context: Context) {
         surfaceProvider: Preview.SurfaceProvider,
         lensFacing: Int,
         format: CaptureFormat,
+        video: Boolean = false,
         targetFps: Int = 30,
     ): CameraCapabilities {
+        check(recording == null) { "Gravação em andamento" }
         val cameraProvider = provider
             ?: ProcessCameraProvider.awaitInstance(appContext).also { provider = it }
 
@@ -134,7 +152,11 @@ class CameraManager(context: Context) {
         // --- Preview: 4:3 (sensor nativo), FPS fixo quando o HAL oferece, telemetria via interop
         val previewBuilder = Preview.Builder().setResolutionSelector(
             ResolutionSelector.Builder()
-                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                .setAspectRatioStrategy(
+                    // vídeo é 16:9; foto usa o 4:3 nativo do sensor
+                    if (video) AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+                    else AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+                )
                 .build()
         )
         Camera2Interop.Extender(previewBuilder).apply {
@@ -180,6 +202,37 @@ class CameraManager(context: Context) {
         imageAnalysis?.clearAnalyzer()
         cameraProvider.unbindAll()
 
+        if (video) {
+            // --- Vídeo: 4K → Full HD → HD conforme o aparelho; a foto fica de fora nesta sessão.
+            val recorder = Recorder.Builder()
+                .setQualitySelector(
+                    QualitySelector.fromOrderedList(
+                        listOf(Quality.UHD, Quality.FHD, Quality.HD),
+                        FallbackStrategy.lowerQualityOrHigherThan(Quality.SD),
+                    )
+                )
+                .build()
+            val vc = VideoCapture.withOutput(recorder)
+            val boundVideo = try {
+                cameraProvider.bindToLifecycle(owner, selector, preview, vc, analysis).also { imageAnalysis = analysis }
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "Preview+Vídeo+Analysis não suportado; seguindo sem análise", e)
+                analysis.clearAnalyzer()
+                imageAnalysis = null
+                _histogram.value = Histogram.EMPTY
+                cameraProvider.bindToLifecycle(owner, selector, preview, vc)
+            }
+            camera = boundVideo
+            imageCapture = null
+            videoCapture = vc
+            attachZoom(boundVideo)
+            lastRotation = -1
+            _capabilities.value = caps
+            _manual.value = ManualSettings()
+            return caps
+        }
+        videoCapture = null
+
         val bound = try {
             cameraProvider.bindToLifecycle(owner, selector, preview, capture, analysis)
                 .also { imageAnalysis = analysis }
@@ -209,6 +262,34 @@ class CameraManager(context: Context) {
         lastRotation = rotation
         imageCapture?.targetRotation = rotation
         imageAnalysis?.targetRotation = rotation
+        if (recording == null) videoCapture?.targetRotation = rotation
+    }
+
+    // ------------------------------------------------------------------ vídeo
+
+    /**
+     * Começa a gravar. [output]: MediaStore (galeria) ou um descritor de arquivo (pedido de outro app).
+     * O áudio só é ligado se a permissão já foi concedida (checado por quem chama).
+     */
+    @SuppressLint("MissingPermission")
+    fun startRecording(output: OutputOptions, withAudio: Boolean, onEvent: (VideoRecordEvent) -> Unit) {
+        val vc = videoCapture ?: throw IllegalStateException("Sessão não está em modo vídeo")
+        check(recording == null) { "Já está gravando" }
+        val recorder = vc.output
+        val pending = when (output) {
+            is MediaStoreOutputOptions -> recorder.prepareRecording(appContext, output)
+            is FileDescriptorOutputOptions -> recorder.prepareRecording(appContext, output)
+            else -> throw IllegalArgumentException("Saída de vídeo não suportada")
+        }
+        if (withAudio) pending.withAudioEnabled()
+        recording = pending.start(ContextCompat.getMainExecutor(appContext), Consumer { e ->
+            if (e is VideoRecordEvent.Finalize) recording = null
+            onEvent(e)
+        })
+    }
+
+    fun stopRecording() {
+        recording?.stop()
     }
 
     // ------------------------------------------------------------------ zoom
@@ -382,6 +463,9 @@ class CameraManager(context: Context) {
     /** Solta a câmera sem destruir o gerenciador (ex.: tela de revisão aberta). */
     @MainThread
     fun unbind() {
+        recording?.stop()
+        recording = null
+        videoCapture = null
         zoomLiveData?.removeObserver(zoomObserver)
         zoomLiveData = null
         imageAnalysis?.clearAnalyzer()

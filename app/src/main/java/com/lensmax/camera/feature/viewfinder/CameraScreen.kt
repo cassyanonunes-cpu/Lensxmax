@@ -1,6 +1,9 @@
 package com.lensmax.camera.feature.viewfinder
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import androidx.activity.compose.BackHandler
 import android.net.Uri
 import android.content.pm.PackageManager
 import android.hardware.camera2.CaptureRequest
@@ -148,7 +151,30 @@ private fun Viewfinder(
     }
 
     // (Re)bind quando muda lente ou formato. O owner vem da composição, nunca fica guardado no VM.
-    LaunchedEffect(lifecycleOwner, ui.lensFacing, ui.format) {
+    // Resposta para o app que pediu a foto/vídeo → encerra a tela
+    LaunchedEffect(Unit) {
+        vm.externalResult.collect { r ->
+            (context as? Activity)?.run {
+                setResult(if (r.ok) Activity.RESULT_OK else Activity.RESULT_CANCELED, r.data)
+                finish()
+            }
+        }
+    }
+    val external = ui.external != ExternalRequest.None
+    BackHandler(enabled = external || ui.recording) {
+        if (external) vm.cancelExternal() else vm.onShutter() // voltar durante gravação = parar
+    }
+
+    // Microfone: pedido ao entrar no modo vídeo; sem ele, grava sem som
+    var audioGranted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+    }
+    val audioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { audioGranted = it }
+    LaunchedEffect(ui.mode) {
+        if (ui.mode == CamMode.VIDEO && !audioGranted) audioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    LaunchedEffect(lifecycleOwner, ui.lensFacing, ui.format, ui.mode) {
         vm.bindCamera(lifecycleOwner, previewView.surfaceProvider)
     }
     DisposableEffect(Unit) { onDispose { vm.unbindCamera() } }
@@ -228,7 +254,9 @@ private fun Viewfinder(
                 .background(Color.Black)
         )
 
-        ThirdsGrid()
+        ThirdsGrid(aspect = if (ui.mode == CamMode.VIDEO) 16f / 9f else 4f / 3f)
+
+        if (ui.recording) RecordTimer(ui.recordSeconds, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 84.dp))
 
         TopHud(
             caps = caps,
@@ -274,7 +302,7 @@ private fun Viewfinder(
                 }
             }
 
-            ui.offerRetouchUri?.let { offered ->
+            ui.offerRetouchUri?.takeIf { !external }?.let { offered ->
                 Text(
                     "Aprimorar esta foto  →",
                     color = Studio.Ink,
@@ -298,6 +326,10 @@ private fun Viewfinder(
             ZoomBar(zoom = zoom, onZoom = vm::setZoom)
 
             ModeRow(
+                mode = ui.mode,
+                external = ui.external,
+                recording = ui.recording,
+                onMode = vm::setMode,
                 proActive = ui.showProPanel,
                 raw = ui.format == CaptureFormat.RAW_DNG,
                 rawAvailable = caps?.supportsRawCapture == true,
@@ -307,10 +339,31 @@ private fun Viewfinder(
 
             BottomBar(
                 lastUri = ui.lastSavedUri,
-                onOpenLast = { ui.lastSavedUri?.let { onOpenReview(it, ui.lastEnhancedUri, false) } },
-                onShutter = vm::onShutter,
+                external = external,
+                onCancelExternal = vm::cancelExternal,
+                onOpenLast = {
+                    ui.lastSavedUri?.let { uri ->
+                        val type = context.contentResolver.getType(uri).orEmpty()
+                        if (type.startsWith("video")) {
+                            // vídeo abre no player do sistema
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
+                                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                )
+                            }
+                        } else onOpenReview(uri, ui.lastEnhancedUri, false)
+                    }
+                },
+                video = ui.mode == CamMode.VIDEO,
+                recording = ui.recording,
+                onShutter = { vm.onShutter(audioGranted) },
                 onToggleLens = vm::toggleLens,
             )
+        }
+
+        ui.confirmPreview?.let { bmp ->
+            ConfirmPhoto(bmp, ui.delivering, onRetake = vm::retakeExternal, onUse = vm::useExternalPhoto)
         }
     }
 }
@@ -391,16 +444,82 @@ private fun Stat(label: String, value: String, manual: Boolean) {
 
 /** Regra dos terços sobre a área 4:3 que será capturada (o preview está em FIT_CENTER). */
 @Composable
-private fun ThirdsGrid() {
+private fun ThirdsGrid(aspect: Float) {
     Canvas(Modifier.fillMaxSize()) {
         val w = size.width
-        val h = w * 4f / 3f
+        val h = (w * aspect).coerceAtMost(size.height)
         val top = (size.height - h) / 2f
         val c = Color.White.copy(alpha = 0.28f)
         val sw = 1.dp.toPx()
         for (i in 1..2) {
             drawLine(c, Offset(w * i / 3f, top), Offset(w * i / 3f, top + h), sw)
             drawLine(c, Offset(0f, top + h * i / 3f), Offset(w, top + h * i / 3f), sw)
+        }
+    }
+}
+
+/** Cronômetro de gravação: ponto vermelho + mm:ss. */
+@Composable
+private fun RecordTimer(seconds: Long, modifier: Modifier) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(HudBg)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(Studio.Danger))
+        Text(
+            String.format(Locale.US, "%02d:%02d", seconds / 60, seconds % 60),
+            color = Color.White,
+            fontSize = 16.sp,
+            fontFamily = Studio.Display,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+/** Confirmação para pedido de outro app: "Tirar de novo" ou "Usar foto". */
+@Composable
+private fun ConfirmPhoto(bmp: android.graphics.Bitmap, delivering: Boolean, onRetake: () -> Unit, onUse: () -> Unit) {
+    val image = remember(bmp) { bmp.asImageBitmap() }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Image(
+            bitmap = image,
+            contentDescription = "Foto capturada",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Row(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(Studio.Paper, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp, vertical = 18.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Tirar de novo",
+                color = Studio.Ink,
+                fontSize = 15.sp,
+                fontFamily = Studio.Body,
+                modifier = Modifier.clickable(enabled = !delivering, onClick = onRetake).padding(vertical = 12.dp),
+            )
+            Text(
+                if (delivering) "Enviando…" else "Usar foto",
+                color = Studio.Ink,
+                fontSize = 15.sp,
+                fontFamily = Studio.Body,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Studio.Lime)
+                    .clickable(enabled = !delivering, onClick = onUse)
+                    .padding(horizontal = 22.dp, vertical = 12.dp),
+            )
         }
     }
 }
@@ -665,9 +784,13 @@ private fun ZoomBar(zoom: ZoomInfo, onZoom: (Float) -> Unit) {
     }
 }
 
-/** Linha de modos: PRO abre os controles manuais; RAW alterna o formato. */
+/** Linha de modos: PRO abre os controles manuais; FOTO/VÍDEO trocam a sessão; RAW alterna o formato. */
 @Composable
 private fun ModeRow(
+    mode: CamMode,
+    external: ExternalRequest,
+    recording: Boolean,
+    onMode: (CamMode) -> Unit,
     proActive: Boolean,
     raw: Boolean,
     rawAvailable: Boolean,
@@ -693,10 +816,18 @@ private fun ModeRow(
                 .padding(horizontal = 10.dp, vertical = 12.dp),
         )
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Mode("PRO", proActive, true, onTogglePro)
-        Mode("FOTO", !proActive && !raw, true, null)
-        Mode("RAW", raw, rawAvailable || raw, onToggleRaw)
+    val photo = mode == CamMode.PHOTO
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        when (external) {
+            is ExternalRequest.Photo -> Mode("FOTO", true, true, null)
+            is ExternalRequest.Video -> Mode("VÍDEO", true, true, null)
+            ExternalRequest.None -> {
+                Mode("PRO", proActive && photo, photo && !recording, onTogglePro)
+                Mode("FOTO", photo && !proActive && !raw, !recording) { onMode(CamMode.PHOTO) }
+                Mode("VÍDEO", !photo, !recording || !photo) { onMode(CamMode.VIDEO) }
+                Mode("RAW", raw && photo, photo && (rawAvailable || raw), onToggleRaw)
+            }
+        }
     }
 }
 
@@ -706,7 +837,11 @@ private fun formatZoom(r: Float): String =
 @Composable
 private fun BottomBar(
     lastUri: Uri?,
+    external: Boolean,
+    onCancelExternal: () -> Unit,
     onOpenLast: () -> Unit,
+    video: Boolean,
+    recording: Boolean,
     onShutter: () -> Unit,
     onToggleLens: () -> Unit,
 ) {
@@ -717,9 +852,24 @@ private fun BottomBar(
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LastPhotoThumb(lastUri, onOpenLast)
-        ShutterButton(onShutter)
-        RoundTextButton("Trocar câmera", onClick = onToggleLens)
+        if (external) {
+            Text(
+                "Cancelar",
+                color = Color.White,
+                fontSize = 14.sp,
+                fontFamily = Studio.Body,
+                modifier = Modifier
+                    .size(width = 76.dp, height = 50.dp)
+                    .clickable(onClick = onCancelExternal)
+                    .padding(top = 15.dp),
+            )
+        } else if (recording) {
+            Spacer(Modifier.size(50.dp))
+        } else {
+            LastPhotoThumb(lastUri, onOpenLast)
+        }
+        ShutterButton(video = video, recording = recording, onClick = onShutter)
+        if (recording) Spacer(Modifier.size(50.dp)) else RoundTextButton("Trocar câmera", onClick = onToggleLens)
     }
 }
 
@@ -757,11 +907,14 @@ private fun LastPhotoThumb(uri: Uri?, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ShutterButton(onClick: () -> Unit) {
+private fun ShutterButton(video: Boolean, recording: Boolean, onClick: () -> Unit) {
     val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.86f else 1f, tween(80), label = "shutter")
+    // foto: círculo branco; vídeo: círculo vermelho; gravando: quadrado vermelho menor
+    val innerSize by animateFloatAsState(if (recording) 28f else 62f, tween(160), label = "rec-size")
+    val corner by animateFloatAsState(if (recording) 6f else 31f, tween(160), label = "rec-corner")
 
     Box(
         Modifier
@@ -770,7 +923,11 @@ private fun ShutterButton(onClick: () -> Unit) {
             .clickable(
                 interactionSource = interaction,
                 indication = null,
-                onClickLabel = "Tirar foto",
+                onClickLabel = when {
+                    recording -> "Parar gravação"
+                    video -> "Gravar vídeo"
+                    else -> "Tirar foto"
+                },
             ) {
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onClick() // retorna imediatamente; captura e IA seguem em background
@@ -779,10 +936,10 @@ private fun ShutterButton(onClick: () -> Unit) {
     ) {
         Box(
             Modifier
-                .size(62.dp)
+                .size(innerSize.dp)
                 .scale(scale)
-                .clip(CircleShape)
-                .background(Color.White)
+                .clip(RoundedCornerShape(corner.dp))
+                .background(if (video) Studio.Danger else Color.White)
         )
     }
 }

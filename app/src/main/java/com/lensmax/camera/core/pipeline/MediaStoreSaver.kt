@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.util.Log
 import androidx.camera.core.ImageCapture
+import androidx.camera.video.MediaStoreOutputOptions
 import androidx.exifinterface.media.ExifInterface
 import com.lensmax.camera.core.camera.ExposureTelemetry
 import kotlinx.coroutines.Dispatchers
@@ -80,6 +81,19 @@ class MediaStoreSaver(context: Context) {
         return ImageCapture.OutputFileOptions.Builder(resolver, collection, values).build()
     }
 
+    /** Destino de vídeo na galeria pública (Movies/Lensmax). */
+    fun videoOutputOptions(displayName: String): MediaStoreOutputOptions {
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, VIDEO_ALBUM)
+        }
+        return MediaStoreOutputOptions.Builder(
+            resolver,
+            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+        ).setContentValues(values).build()
+    }
+
     private fun exifOrientation(degrees: Int): Int = when (degrees) {
         90 -> ExifInterface.ORIENTATION_ROTATE_90
         180 -> ExifInterface.ORIENTATION_ROTATE_180
@@ -90,5 +104,6 @@ class MediaStoreSaver(context: Context) {
     private companion object {
         const val TAG = "Lensmax/Saver"
         const val ALBUM = "Pictures/Lensmax"
+        const val VIDEO_ALBUM = "Movies/Lensmax"
     }
 }
