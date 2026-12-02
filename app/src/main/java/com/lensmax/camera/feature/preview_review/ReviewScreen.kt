@@ -57,11 +57,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
+import com.lensmax.camera.ui.theme.Studio
+import androidx.compose.ui.text.style.TextDecoration
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-private val Accent = Color(0xFFFFC94D)
-private val PanelBg = Color(0xFF15151A).copy(alpha = 0.94f)
+private val Accent = Studio.Lime
+private val PanelBg = Studio.Paper
 
 @Composable
 fun ReviewScreen(
@@ -169,11 +171,11 @@ fun ReviewScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Pill("←  Voltar", onClick = { if (state.retouchMode) vm.cancelRetouch() else close() })
+            DarkPill("←  Voltar", onClick = { if (state.retouchMode) vm.cancelRetouch() else close() })
             if (!state.retouchMode && state.enhancedUri != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Pill("Original", active = !state.showEnhanced, onClick = { if (state.showEnhanced) vm.toggleEnhanced() })
-                    Pill("IA", active = state.showEnhanced, onClick = { if (!state.showEnhanced) vm.toggleEnhanced() })
+                    DarkPill("Original", active = !state.showEnhanced, onClick = { if (state.showEnhanced) vm.toggleEnhanced() })
+                    DarkPill("IA", active = state.showEnhanced, onClick = { if (!state.showEnhanced) vm.toggleEnhanced() })
                 }
             }
         }
@@ -193,7 +195,7 @@ fun ReviewScreen(
         if (state.showKeyDialog) GeminiKeyDialog(state, vm)
 
         // ---------- painel inferior
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()) {
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             if (state.retouchMode) {
                 RetouchPanel(
                     state = state,
@@ -213,10 +215,10 @@ fun ReviewScreen(
                 )
             } else if (!state.loading) {
                 Row(
-                    Modifier.fillMaxWidth().padding(16.dp),
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    Pill("✨  Aprimorar foto", active = true, onClick = vm::enterRetouch)
+                    Pill("Aprimorar foto", primary = true, onClick = vm::enterRetouch)
                 }
             }
         }
@@ -243,38 +245,46 @@ private fun RetouchPanel(
 ) {
     Column(
         Modifier
-            .padding(12.dp)
             .fillMaxWidth()
-            .background(PanelBg, RoundedCornerShape(16.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .background(PanelBg, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+            .navigationBarsPadding()
+            .padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Imperfeições", active = state.tool == RetouchTool.HEAL, onClick = { onTool(RetouchTool.HEAL) })
-            Pill("Silhueta", active = state.tool == RetouchTool.SILHOUETTE, onClick = { onTool(RetouchTool.SILHOUETTE) })
+        // abas com sublinhado
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
+        ) {
+            Tab("Imperfeições", state.tool == RetouchTool.HEAL) { onTool(RetouchTool.HEAL) }
+            Tab("Silhueta", state.tool == RetouchTool.SILHOUETTE) { onTool(RetouchTool.SILHOUETTE) }
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Studio.Fog))
 
         when (state.tool) {
             RetouchTool.HEAL -> HealTool(brushDp, onBrush)
             RetouchTool.SILHOUETTE -> {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("IA Gemini", active = state.engine == SilEngine.GEMINI, onClick = { vm.setEngine(SilEngine.GEMINI) })
-                    Pill("Local (offline)", active = state.engine == SilEngine.LOCAL, onClick = { vm.setEngine(SilEngine.LOCAL) })
-                }
+                Segmented(
+                    listOf("IA Gemini", "Local"),
+                    selected = if (state.engine == SilEngine.GEMINI) 0 else 1,
+                ) { i -> vm.setEngine(if (i == 0) SilEngine.GEMINI else SilEngine.LOCAL) }
                 if (state.engine == SilEngine.GEMINI) GeminiTool(state, vm, onWeights, onFaceOnly)
                 else SilhouetteTool(state, onWeights, onFaceOnly, onApplySilhouette)
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Pill("↶ Desfazer ($undoCount)", enabled = undoCount > 0, onClick = onUndo)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextAction(if (undoCount > 0) "Desfazer ($undoCount)" else "Desfazer", enabled = undoCount > 0, onClick = onUndo)
             // Segurar = mostra o antes
             Text(
                 "Antes",
-                color = Color.White,
-                fontSize = 13.sp,
+                color = Studio.Ink,
+                fontSize = 14.sp,
                 modifier = Modifier
-                    .background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(20.dp))
                     .pointerInput(Unit) {
                         detectTapGestures(onPress = {
                             onCompare(true)
@@ -282,37 +292,92 @@ private fun RetouchPanel(
                             onCompare(false)
                         })
                     }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(vertical = 12.dp, horizontal = 4.dp),
+            )
+            TextAction("Cancelar", onClick = onCancel)
+            Pill(
+                if (saved) "Salvo ✓" else "Salvar cópia",
+                active = true,
+                enabled = (undoCount > 0 || state.aiApplied) && !saved,
+                onClick = onSave,
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Cancelar", onClick = onCancel)
-            Pill(if (saved) "Salvo ✓" else "Salvar cópia", active = true, enabled = (undoCount > 0 || state.aiApplied) && !saved, onClick = onSave)
+    }
+}
+
+@Composable
+private fun Tab(text: String, selected: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier.clickable(onClick = onClick).padding(top = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text,
+            color = if (selected) Studio.Ink else Studio.Mute,
+            fontSize = 19.sp,
+            fontFamily = Studio.Display,
+            fontWeight = FontWeight.Bold,
+        )
+        Box(Modifier.width(if (selected) 28.dp else 0.dp).height(2.dp).background(Studio.Ink))
+    }
+}
+
+/** Controle segmentado contornado (preto quando selecionado). */
+@Composable
+private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(
+        Modifier
+            .border(1.dp, Studio.Ink, RoundedCornerShape(8.dp))
+            .padding(2.dp),
+    ) {
+        options.forEachIndexed { i, label ->
+            Text(
+                label,
+                color = if (i == selected) Studio.Paper else Studio.Ink,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .background(if (i == selected) Studio.Ink else Color.Transparent, RoundedCornerShape(6.dp))
+                    .clickable { onSelect(i) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
         }
     }
+}
+
+@Composable
+private fun TextAction(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Text(
+        text,
+        color = if (enabled) Studio.Ink else Studio.Ash,
+        fontSize = 14.sp,
+        modifier = Modifier
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 12.dp, horizontal = 4.dp),
+    )
 }
 
 @Composable
 private fun HealTool(brushDp: Float, onBrush: (Float) -> Unit) {
     Text(
         "Toque sobre a espinha ou mancha. Dois dedos aproximam; toque duplo volta ao normal.",
-        color = Color.White.copy(alpha = 0.7f),
+        color = Studio.Mute,
         fontSize = 12.sp,
     )
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Pincel", color = Color.White, fontSize = 12.sp, modifier = Modifier.width(52.dp))
+        Text("Pincel", color = Studio.Ink, fontSize = 12.sp, modifier = Modifier.width(52.dp))
         Slider(
             value = brushDp,
             onValueChange = onBrush,
             valueRange = 8f..60f,
-            colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
+            colors = SliderDefaults.colors(thumbColor = Studio.Ink, activeTrackColor = Studio.Ink),
             modifier = Modifier.weight(1f),
         )
         Box(Modifier.width(52.dp), contentAlignment = Alignment.Center) {
             Box(
                 Modifier
                     .size((brushDp * 0.8f).coerceAtMost(44f).dp)
-                    .border(1.5.dp, Accent, CircleShape)
+                    .border(1.5.dp, Studio.Ink, CircleShape)
             )
         }
     }
@@ -328,17 +393,17 @@ private fun SilhouetteTool(
     when (state.silStatus) {
         SilhouetteStatus.IDLE, SilhouetteStatus.ANALYZING -> {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = Accent)
-                Text("  Analisando corpo e rosto…", color = Color.White, fontSize = 12.sp)
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = Studio.Ink)
+                Text("  Analisando corpo e rosto…", color = Studio.Ink, fontSize = 12.sp)
             }
             return
         }
         SilhouetteStatus.NO_PERSON -> {
-            Text("Nenhuma pessoa detectada nesta foto.", color = Color.White, fontSize = 12.sp)
+            Text("Nenhuma pessoa detectada nesta foto.", color = Studio.Ink, fontSize = 12.sp)
             return
         }
         SilhouetteStatus.FAILED -> {
-            Text("Não foi possível analisar a foto.", color = Color.White, fontSize = 12.sp)
+            Text("Não foi possível analisar a foto.", color = Studio.Ink, fontSize = 12.sp)
             return
         }
         SilhouetteStatus.READY -> Unit
@@ -353,11 +418,11 @@ private fun SilhouetteTool(
                 delta < 0 -> "Simulando ${delta} kg · aproximado"
                 else -> "Simulando +${delta} kg · aproximado"
             },
-            color = Color.White.copy(alpha = 0.7f),
+            color = Studio.Mute,
             fontSize = 12.sp,
             modifier = Modifier.weight(1f),
         )
-        Pill("Aplicar", active = true, enabled = delta != 0 && !state.applying, onClick = onApply)
+        Pill("Aplicar", primary = true, enabled = delta != 0 && !state.applying, onClick = onApply)
     }
 }
 
@@ -367,14 +432,38 @@ private fun WeightControls(
     onWeights: (current: Float, target: Float) -> Unit,
     onFaceOnly: (Boolean) -> Unit,
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Pill("Corpo inteiro", active = !state.faceOnly, onClick = { onFaceOnly(false) })
-        Pill("Só rosto", active = state.faceOnly, enabled = state.hasFace || state.engine == SilEngine.GEMINI, onClick = { onFaceOnly(true) })
+    Segmented(
+        listOf("Corpo inteiro", "Só rosto"),
+        selected = if (state.faceOnly) 1 else 0,
+    ) { i ->
+        if (i == 0) onFaceOnly(false)
+        else if (state.hasFace || state.engine == SilEngine.GEMINI) onFaceOnly(true)
     }
 
     val cur = state.currentKg
+    // números grandes: atual → desejado
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        BigNumber("ATUAL", cur.roundToInt(), Alignment.Start)
+        Canvas(Modifier.size(width = 40.dp, height = 20.dp)) {
+            val y = size.height / 2
+            val sw = 1.6.dp.toPx()
+            drawLine(Studio.Ink, Offset(0f, y), Offset(size.width - 2f, y), sw)
+            drawLine(Studio.Ink, Offset(size.width - 9.dp.toPx(), y - 7.dp.toPx()), Offset(size.width - 2f, y), sw)
+            drawLine(Studio.Ink, Offset(size.width - 9.dp.toPx(), y + 7.dp.toPx()), Offset(size.width - 2f, y), sw)
+        }
+        BigNumber("DESEJADO", state.targetKg.roundToInt(), Alignment.End)
+    }
+    val colors = SliderDefaults.colors(
+        thumbColor = Studio.Ink,
+        activeTrackColor = Studio.Ink,
+        inactiveTrackColor = Studio.Fog,
+    )
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Atual", color = Color.White, fontSize = 12.sp, modifier = Modifier.width(52.dp))
+        Text("Atual", color = Studio.Mute, fontSize = 12.sp, modifier = Modifier.width(68.dp))
         Slider(
             value = cur,
             onValueChange = { c ->
@@ -383,27 +472,30 @@ private fun WeightControls(
                 onWeights(v, v + (state.targetKg - state.currentKg))
             },
             valueRange = 40f..160f,
-            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White.copy(alpha = 0.6f)),
+            colors = colors,
             modifier = Modifier.weight(1f),
         )
-        Text("${cur.roundToInt()} kg", color = Color.White, fontSize = 12.sp, modifier = Modifier.width(56.dp))
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Desejado", color = Accent, fontSize = 12.sp, modifier = Modifier.width(52.dp))
+        Text("Desejado", color = Studio.Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(68.dp))
         Slider(
             value = state.targetKg,
             onValueChange = { t -> onWeights(cur, t.roundToInt().toFloat()) },
             valueRange = (cur * 0.70f)..(cur * 1.15f),
-            colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
+            colors = colors,
             modifier = Modifier.weight(1f),
         )
-        Text(
-            "${state.targetKg.roundToInt()} kg",
-            color = Accent,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.width(56.dp),
-        )
+    }
+}
+
+@Composable
+private fun BigNumber(label: String, value: Int, align: Alignment.Horizontal) {
+    Column(horizontalAlignment = align) {
+        Text(label, color = Studio.Mute, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text("$value", color = Studio.Ink, fontSize = 38.sp, fontFamily = Studio.Display, fontWeight = FontWeight.Bold, lineHeight = 40.sp)
+            Text(" kg", color = Studio.Ink, fontSize = 14.sp, fontFamily = Studio.Display, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 6.dp))
+        }
     }
 }
 
@@ -419,21 +511,21 @@ private fun GeminiTool(
         Text(
             "A IA do Gemini redesenha o corpo de forma realista (gordura, roupa, sombras). " +
                 "Precisa de uma chave de API do Google AI Studio com faturamento ativo. A foto é enviada ao Google.",
-            color = Color.White.copy(alpha = 0.75f),
+            color = Studio.Mute,
             fontSize = 12.sp,
         )
-        Pill("Conectar Gemini", active = true, onClick = vm::openKeyDialog)
+        Pill("Conectar Gemini", primary = true, onClick = vm::openKeyDialog)
         return
     }
 
     if (state.geminiHasResult) {
         Text(
             "Resultado da IA. Segure \"Antes\" para comparar.",
-            color = Color.White.copy(alpha = 0.8f),
+            color = Studio.Mute,
             fontSize = 12.sp,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Aceitar", active = true, onClick = vm::acceptGemini)
+            Pill("Aceitar", primary = true, onClick = vm::acceptGemini)
             Pill("Gerar de novo", onClick = vm::generateWithGemini)
             Pill("Descartar", onClick = vm::discardGemini)
         }
@@ -444,8 +536,8 @@ private fun GeminiTool(
     val delta = (state.targetKg - state.currentKg).roundToInt()
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (state.geminiBusy) {
-            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = Accent)
-            Text("Gerando… (30–90 s)", color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = Studio.Ink)
+            Text("Gerando… (30–90 s)", color = Studio.Ink, fontSize = 12.sp, modifier = Modifier.weight(1f))
             Pill("Parar", onClick = vm::cancelGemini)
         } else {
             Text(
@@ -454,17 +546,18 @@ private fun GeminiTool(
                     delta < 0 -> "${delta} kg"
                     else -> "+${delta} kg"
                 } + " · ${state.geminiModel ?: ""}",
-                color = Color.White.copy(alpha = 0.7f),
+                color = Studio.Mute,
                 fontSize = 11.sp,
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
-            Pill("Gerar com IA", active = true, enabled = delta != 0, onClick = vm::generateWithGemini)
+            Pill("Gerar com IA", primary = true, enabled = delta != 0, onClick = vm::generateWithGemini)
         }
     }
     Text(
         "Trocar chave/modelo",
-        color = Accent.copy(alpha = 0.85f),
+        color = Studio.Ink,
+        textDecoration = TextDecoration.Underline,
         fontSize = 11.sp,
         modifier = Modifier.clickable(onClick = vm::openKeyDialog),
     )
@@ -488,7 +581,7 @@ private fun GeminiKeyDialog(state: ReviewState, vm: ReviewViewModel) {
                 )
                 Text(
                     "Abrir AI Studio",
-                    color = Accent,
+                    color = Studio.Ink,
                     fontSize = 13.sp,
                     modifier = Modifier.clickable { uri.openUri("https://aistudio.google.com/apikey") },
                 )
@@ -501,7 +594,7 @@ private fun GeminiKeyDialog(state: ReviewState, vm: ReviewViewModel) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     enabled = !state.keyTesting,
                 )
-                state.keyError?.let { Text(it, color = Color(0xFFFF6B6B), fontSize = 12.sp) }
+                state.keyError?.let { Text(it, color = Studio.Danger, fontSize = 12.sp) }
                 if (state.geminiModels.size > 1) {
                     Text("Modelo:", fontSize = 12.sp)
                     state.geminiModels.take(6).forEach { m ->
@@ -515,7 +608,7 @@ private fun GeminiKeyDialog(state: ReviewState, vm: ReviewViewModel) {
                 Text(
                     "A chave fica cifrada só neste celular. Ao usar a IA, a foto é enviada ao Google para processamento.",
                     fontSize = 11.sp,
-                    color = Color.Gray,
+                    color = Studio.Mute,
                 )
             }
         },
@@ -535,24 +628,51 @@ private fun GeminiKeyDialog(state: ReviewState, vm: ReviewViewModel) {
     )
 }
 
+/** Botão em pílula do painel claro. primary = limão (ação principal); active = preto. */
 @Composable
-private fun Pill(text: String, active: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+private fun Pill(
+    text: String,
+    active: Boolean = false,
+    enabled: Boolean = true,
+    primary: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val bg = when {
+        !enabled -> Studio.Fog
+        primary -> Studio.Lime
+        active -> Studio.Ink
+        else -> Studio.Fog
+    }
+    val fg = when {
+        !enabled -> Studio.Mute
+        primary -> Studio.Ink
+        active -> Studio.Paper
+        else -> Studio.Ink
+    }
     Text(
         text,
-        color = when {
-            !enabled -> Color.White.copy(alpha = 0.35f)
-            active -> Color.Black
-            else -> Color.White
-        },
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Medium,
+        color = fg,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
         modifier = Modifier
-            .background(
-                if (active && enabled) Accent else Color.White.copy(alpha = 0.12f),
-                RoundedCornerShape(20.dp),
-            )
+            .background(bg, RoundedCornerShape(24.dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 18.dp, vertical = 11.dp),
+    )
+}
+
+/** Pílula sobre a foto (fundo escuro). */
+@Composable
+private fun DarkPill(text: String, active: Boolean = false, onClick: () -> Unit) {
+    Text(
+        text,
+        color = if (active) Studio.Ink else Color.White,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .background(if (active) Color.White else Studio.Scrim, RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
     )
 }
 

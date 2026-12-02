@@ -80,6 +80,9 @@ import com.lensmax.camera.core.camera.ExposureTelemetry
 import com.lensmax.camera.core.camera.Histogram
 import com.lensmax.camera.core.camera.ManualSettings
 import com.lensmax.camera.core.camera.ZoomInfo
+import com.lensmax.camera.ui.theme.Studio
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Path
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
@@ -88,8 +91,8 @@ import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
 
-private val Accent = Color(0xFFFFC94D)
-private val HudBg = Color.Black.copy(alpha = 0.45f)
+private val Accent = Studio.Lime
+private val HudBg = Studio.Scrim
 
 // =====================================================================================  entrada
 
@@ -225,6 +228,8 @@ private fun Viewfinder(
                 .background(Color.Black)
         )
 
+        ThirdsGrid()
+
         TopHud(
             caps = caps,
             telemetry = telemetry,
@@ -235,8 +240,6 @@ private fun Viewfinder(
             aiAvailable = vm.aiAvailable,
             onToggleAi = vm::toggleAi,
             onToggleFormat = vm::toggleFormat,
-            proActive = ui.showProPanel,
-            onTogglePro = vm::toggleProPanel,
             modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding(),
         )
 
@@ -273,13 +276,14 @@ private fun Viewfinder(
 
             ui.offerRetouchUri?.let { offered ->
                 Text(
-                    "✨  Aprimorar esta foto",
-                    color = Color.Black,
-                    fontSize = 13.sp,
+                    "Aprimorar esta foto  →",
+                    color = Studio.Ink,
+                    fontSize = 14.sp,
+                    fontFamily = Studio.Body,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
-                        .padding(bottom = 6.dp)
-                        .clip(RoundedCornerShape(20.dp))
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(24.dp))
                         .background(Accent)
                         .clickable {
                             vm.dismissRetouchOffer()
@@ -292,6 +296,14 @@ private fun Viewfinder(
             ProcessingStatus(pending = pending, inFlight = ui.inFlightCaptures)
 
             ZoomBar(zoom = zoom, onZoom = vm::setZoom)
+
+            ModeRow(
+                proActive = ui.showProPanel,
+                raw = ui.format == CaptureFormat.RAW_DNG,
+                rawAvailable = caps?.supportsRawCapture == true,
+                onTogglePro = vm::toggleProPanel,
+                onToggleRaw = vm::toggleFormat,
+            )
 
             BottomBar(
                 lastUri = ui.lastSavedUri,
@@ -316,45 +328,80 @@ private fun TopHud(
     aiAvailable: Boolean,
     onToggleAi: () -> Unit,
     onToggleFormat: () -> Unit,
-    proActive: Boolean,
-    onTogglePro: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                HudChip(
-                    text = if (manual.isManualExposure) "M" else if (telemetry.aeLocked) "AE-L" else "A",
-                    active = manual.isManualExposure || telemetry.aeLocked,
-                )
-                HudChip("ISO ${telemetry.iso ?: "—"}")
-                HudChip(formatShutter(telemetry.exposureNs))
-                HudChip(formatFocus(telemetry.focusDiopters))
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                Stat("ISO", telemetry.iso?.toString() ?: "—", manual.iso != null)
+                Stat("SHUTTER", formatShutter(telemetry.exposureNs), manual.exposureNs != null)
+                Stat("FOCO", formatFocus(telemetry.focusDiopters).removePrefix("F "), manual.focusDiopters != null)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                caps?.let { HudChip(it.hardwareLevelLabel) }
-                HudChip(
-                    text = if (format == CaptureFormat.RAW_DNG) "RAW" else "JPEG 100",
-                    active = format == CaptureFormat.RAW_DNG,
-                    enabled = caps?.supportsRawCapture == true || format == CaptureFormat.RAW_DNG,
-                    onClick = onToggleFormat,
-                )
-                HudChip(
-                    text = if (aiAvailable) (if (aiEnabled) "IA ●" else "IA ○") else "IA —",
-                    active = aiEnabled && aiAvailable,
-                    enabled = format == CaptureFormat.JPEG,
-                    onClick = onToggleAi,
-                )
-                HudChip("PRO", active = proActive, onClick = onTogglePro)
-            }
+            Text(
+                listOfNotNull(
+                    if (manual.isManualExposure) "MANUAL" else if (telemetry.aeLocked) "AE TRAVADA" else "AUTO",
+                    caps?.hardwareLevelLabel,
+                    if (format == CaptureFormat.RAW_DNG) "RAW DNG" else "JPEG 100",
+                ).joinToString("  ·  "),
+                color = Studio.Ash,
+                fontSize = 10.sp,
+                fontFamily = Studio.Body,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.5.sp,
+            )
         }
-        HistogramView(histogram)
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val aiOn = aiEnabled && aiAvailable
+            Text(
+                "IA",
+                color = if (aiOn) Studio.Ink else Studio.Ash,
+                fontSize = 12.sp,
+                fontFamily = Studio.Body,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (aiOn) Accent else HudBg)
+                    .clickable(enabled = aiAvailable && format == CaptureFormat.JPEG, onClick = onToggleAi)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+            HistogramView(histogram)
+        }
+    }
+}
+
+@Composable
+private fun Stat(label: String, value: String, manual: Boolean) {
+    Column {
+        Text(label, color = Studio.Ash, fontSize = 10.sp, fontFamily = Studio.Body, fontWeight = FontWeight.Medium, letterSpacing = 0.8.sp)
+        Text(
+            value,
+            color = if (manual) Accent else Color.White,
+            fontSize = 22.sp,
+            fontFamily = Studio.Display,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+/** Regra dos terços sobre a área 4:3 que será capturada (o preview está em FIT_CENTER). */
+@Composable
+private fun ThirdsGrid() {
+    Canvas(Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = w * 4f / 3f
+        val top = (size.height - h) / 2f
+        val c = Color.White.copy(alpha = 0.28f)
+        val sw = 1.dp.toPx()
+        for (i in 1..2) {
+            drawLine(c, Offset(w * i / 3f, top), Offset(w * i / 3f, top + h), sw)
+            drawLine(c, Offset(0f, top + h * i / 3f), Offset(w, top + h * i / 3f), sw)
+        }
     }
 }
 
@@ -366,39 +413,35 @@ private fun HudChip(
     onClick: (() -> Unit)? = null,
 ) {
     val base = Modifier
-        .clip(RoundedCornerShape(6.dp))
-        .background(HudBg)
+        .clip(RoundedCornerShape(14.dp))
+        .background(if (active && enabled) Color.White else HudBg)
     Text(
         text = text,
         color = when {
-            !enabled -> Color.White.copy(alpha = 0.35f)
-            active -> Accent
+            !enabled -> Studio.Ash.copy(alpha = 0.6f)
+            active -> Studio.Ink
             else -> Color.White
         },
         fontSize = 12.sp,
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Medium,
+        fontFamily = Studio.Body,
+        fontWeight = FontWeight.SemiBold,
         modifier = (if (onClick != null && enabled) base.clickable(onClick = onClick) else base)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
     )
 }
 
 @Composable
 private fun HistogramView(h: Histogram) {
-    Canvas(
-        Modifier
-            .size(width = 104.dp, height = 44.dp)
-            .background(HudBg, RoundedCornerShape(6.dp))
-            .padding(4.dp)
-    ) {
+    Canvas(Modifier.size(width = 96.dp, height = 36.dp)) {
         val bw = size.width / h.bins.size
         val max = h.max.toFloat()
+        drawLine(Color.White.copy(alpha = 0.4f), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
         for (i in h.bins.indices) {
             val bh = size.height * (h.bins[i] / max)
             drawRect(
-                color = if (i == h.bins.lastIndex || i == 0) Accent else Color.White.copy(alpha = 0.85f),
+                color = if (i == h.bins.lastIndex || i == 0) Accent else Color.White.copy(alpha = 0.75f),
                 topLeft = Offset(i * bw, size.height - bh),
-                size = Size(bw, bh),
+                size = Size(bw * 0.8f, bh),
             )
         }
     }
@@ -406,16 +449,27 @@ private fun HistogramView(h: Histogram) {
 
 @Composable
 private fun FocusRing(center: Offset) {
-    val ringPx = 72.dp
-    Box(
+    val box = 64.dp
+    Canvas(
         Modifier
             .offset {
-                val r = ringPx.roundToPx() / 2
+                val r = box.roundToPx() / 2
                 IntOffset(center.x.roundToInt() - r, center.y.roundToInt() - r)
             }
-            .size(ringPx)
-            .border(1.5.dp, Accent, CircleShape)
-    )
+            .size(box)
+    ) {
+        // quadrado fino com cantos em limão
+        val sw = 1.dp.toPx()
+        drawRect(Color.White, style = Stroke(sw))
+        val l = size.width * 0.22f
+        val t = 2.5.dp.toPx()
+        for ((x, y) in listOf(0f to 0f, size.width to 0f, 0f to size.height, size.width to size.height)) {
+            val dx = if (x == 0f) 1f else -1f
+            val dy = if (y == 0f) 1f else -1f
+            drawLine(Accent, Offset(x, y), Offset(x + dx * l, y), t)
+            drawLine(Accent, Offset(x, y), Offset(x, y + dy * l), t)
+        }
+    }
 }
 
 // =====================================================================================  painel PRO
@@ -529,7 +583,7 @@ private val WB_PRESETS: List<Pair<String, Int?>> = listOf(
 
 @Composable
 private fun Label(text: String, modifier: Modifier) {
-    Text(text, color = Color.White, fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = modifier)
+    Text(text, color = Color.White, fontSize = 12.sp, fontFamily = Studio.Body, modifier = modifier)
 }
 
 @Composable
@@ -552,9 +606,12 @@ private fun ProcessingStatus(pending: Int, inFlight: Int) {
                     color = Accent,
                 )
                 Text(
-                    "  processando ${pending + inFlight}",
-                    color = Color.White.copy(alpha = 0.8f),
-                    fontSize = 11.sp,
+                    "  PROCESSANDO ${pending + inFlight}",
+                    color = Studio.Ash,
+                    fontSize = 10.sp,
+                    fontFamily = Studio.Body,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.8.sp,
                 )
             }
         }
@@ -571,28 +628,26 @@ private fun ZoomBar(zoom: ZoomInfo, onZoom: (Float) -> Unit) {
     }
     val matched = presets.any { kotlin.math.abs(it - zoom.ratio) < 0.05f }
     Row(
-        Modifier
-            .padding(bottom = 4.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(HudBg)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        Modifier.padding(bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         presets.forEach { p ->
             val active = kotlin.math.abs(p - zoom.ratio) < 0.05f
             Box(
                 Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(if (active) Color.White.copy(alpha = 0.18f) else Color.Transparent)
-                    .clickable { onZoom(p) },
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (active) Color.White else HudBg)
+                    .clickable { onZoom(p) }
+                    .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    formatZoom(p),
-                    color = if (active) Accent else Color.White,
-                    fontSize = 11.sp,
+                    formatZoom(p) + if (active) "×" else "",
+                    color = if (active) Studio.Ink else Studio.Ash,
+                    fontSize = 12.sp,
+                    fontFamily = Studio.Body,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -601,11 +656,47 @@ private fun ZoomBar(zoom: ZoomInfo, onZoom: (Float) -> Unit) {
             Text(
                 formatZoom(zoom.ratio) + "×",
                 color = Accent,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp,
+                fontFamily = Studio.Display,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 6.dp),
             )
         }
+    }
+}
+
+/** Linha de modos: PRO abre os controles manuais; RAW alterna o formato. */
+@Composable
+private fun ModeRow(
+    proActive: Boolean,
+    raw: Boolean,
+    rawAvailable: Boolean,
+    onTogglePro: () -> Unit,
+    onToggleRaw: () -> Unit,
+) {
+    @Composable
+    fun Mode(text: String, active: Boolean, enabled: Boolean, onClick: (() -> Unit)?) {
+        Text(
+            text,
+            color = when {
+                !enabled -> Studio.Line
+                active -> Accent
+                else -> Studio.Ash
+            },
+            fontSize = 12.sp,
+            fontFamily = Studio.Body,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.2.sp,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+        )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Mode("PRO", proActive, true, onTogglePro)
+        Mode("FOTO", !proActive && !raw, true, null)
+        Mode("RAW", raw, rawAvailable || raw, onToggleRaw)
     }
 }
 
@@ -628,7 +719,7 @@ private fun BottomBar(
     ) {
         LastPhotoThumb(lastUri, onOpenLast)
         ShutterButton(onShutter)
-        RoundTextButton("⟲", onClick = onToggleLens)
+        RoundTextButton("Trocar câmera", onClick = onToggleLens)
     }
 }
 
@@ -647,11 +738,11 @@ private fun LastPhotoThumb(uri: Uri?, onClick: () -> Unit) {
     }
     Box(
         Modifier
-            .size(52.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(HudBg)
-            .border(1.5.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
-            .clickable(enabled = uri != null, onClick = onClick),
+            .size(50.dp)
+            .clip(CircleShape)
+            .background(Studio.Line)
+            .border(1.dp, Color.White, CircleShape)
+            .clickable(enabled = uri != null, onClickLabel = "Abrir última foto", onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         thumb?.let {
@@ -670,34 +761,67 @@ private fun ShutterButton(onClick: () -> Unit) {
     val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.88f else 1f, tween(80), label = "shutter")
+    val scale by animateFloatAsState(if (pressed) 0.86f else 1f, tween(80), label = "shutter")
 
     Box(
         Modifier
-            .size(78.dp)
-            .scale(scale)
-            .border(4.dp, Color.White, CircleShape)
-            .padding(7.dp)
-            .clip(CircleShape)
-            .background(Color.White)
-            .clickable(interactionSource = interaction, indication = null) {
+            .size(76.dp)
+            .border(2.dp, Color.White, CircleShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClickLabel = "Tirar foto",
+            ) {
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onClick() // retorna imediatamente; captura e IA seguem em background
-            }
-    )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(62.dp)
+                .scale(scale)
+                .clip(CircleShape)
+                .background(Color.White)
+        )
+    }
 }
 
 @Composable
 private fun RoundTextButton(text: String, active: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(52.dp)
+            .size(50.dp)
             .clip(CircleShape)
-            .background(HudBg)
-            .clickable(onClick = onClick),
+            .border(1.dp, Studio.Line, CircleShape)
+            .clickable(onClickLabel = text, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = if (active) Accent else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        // ícone de "trocar câmera" (duas setas em arco), traço fino
+        Canvas(Modifier.size(22.dp)) {
+            val sw = 1.6.dp.toPx()
+            val c = if (active) Accent else Color.White
+            val r = size.minDimension / 2f - sw
+            drawArc(c, startAngle = 200f, sweepAngle = 130f, useCenter = false, style = Stroke(sw), topLeft = Offset(sw, sw), size = Size(r * 2, r * 2))
+            drawArc(c, startAngle = 20f, sweepAngle = 130f, useCenter = false, style = Stroke(sw), topLeft = Offset(sw, sw), size = Size(r * 2, r * 2))
+            val head = 4.dp.toPx()
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            // pontas de seta no fim de cada arco
+            fun arrow(angleDeg: Float, dir: Float) {
+                val a = Math.toRadians(angleDeg.toDouble())
+                val px = cx + r * kotlin.math.cos(a).toFloat()
+                val py = cy + r * kotlin.math.sin(a).toFloat()
+                val p = Path().apply {
+                    moveTo(px - head, py - head * dir)
+                    lineTo(px, py)
+                    lineTo(px + head, py - head * dir)
+                }
+                drawPath(p, c, style = Stroke(sw))
+            }
+            arrow(330f, 1f)
+            arrow(150f, -1f)
+        }
     }
 }
 
@@ -708,14 +832,19 @@ private fun PermissionRequest(onRequest: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(Studio.Paper)
             .padding(32.dp),
         verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("O Lensmax precisa da câmera para funcionar.", color = Color.White, fontSize = 16.sp)
-        Spacer(Modifier.height(16.dp))
-        Button(onClick = onRequest) { Text("Permitir câmera") }
+        Text("Lensmax", color = Studio.Ink, fontSize = 44.sp, fontFamily = Studio.Display, fontWeight = FontWeight.Bold, letterSpacing = (-1.5).sp)
+        Spacer(Modifier.height(12.dp))
+        Text("Para fotografar, o app precisa da câmera.", color = Studio.Mute, fontSize = 16.sp, fontFamily = Studio.Body)
+        Spacer(Modifier.height(28.dp))
+        Button(
+            onClick = onRequest,
+            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Studio.Lime, contentColor = Studio.Ink),
+            modifier = Modifier.height(52.dp),
+        ) { Text("Permitir câmera", fontFamily = Studio.Body, fontWeight = FontWeight.SemiBold) }
     }
 }
 
