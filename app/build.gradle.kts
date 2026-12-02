@@ -34,9 +34,9 @@ android {
             create("release") {
                 storeFile = keystoreFile
                 storeType = "PKCS12"
-                storePassword = System.getenv("LENSMAX_KEYSTORE_PASSWORD")
+                storePassword = System.getenv("LENSMAX_KEYSTORE_PASSWORD")?.trim()
                 keyAlias = "lensmax"
-                keyPassword = System.getenv("LENSMAX_KEYSTORE_PASSWORD")
+                keyPassword = System.getenv("LENSMAX_KEYSTORE_PASSWORD")?.trim()
             }
         }
     }
